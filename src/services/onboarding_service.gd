@@ -1,11 +1,17 @@
 extends RefCounted
 
+const Experience = preload("res://src/services/run_experience.gd")
+
 static func stage(run: Dictionary) -> int:
+	if Experience.is_v2(run):
+		return 5
 	if not bool(run.get("guided_run", false)) or int(run.get("act", 1)) > 1:
 		return 5
 	return maxi(int(run.get("lesson_resume_stage", 0)), int(run.get("current_node_index", 0)))
 
 static func description(run: Dictionary) -> String:
+	if Experience.is_v2(run):
+		return "첫 전투에서 세력 연계를 직접 써보세요 · 도움은 행동을 대신하지 않습니다" if Experience.first_battle(run) else ""
 	if int(run.get("current_node_index", 0)) < int(run.get("lesson_resume_stage", 0)):
 		return ""
 	match stage(run):
@@ -20,4 +26,4 @@ static func equipment_choices() -> Array[String]:
 	return ["training_sword", "wind_quiver", "bone_armor"]
 
 static func first_battle(run: Dictionary) -> bool:
-	return bool(run.get("guided_run", false)) and int(run.get("act", 1)) == 1 and int(run.get("current_node_index", 0)) == 0
+	return Experience.first_battle(run) if Experience.is_v2(run) else (bool(run.get("guided_run", false)) and int(run.get("act", 1)) == 1 and int(run.get("current_node_index", 0)) == 0)

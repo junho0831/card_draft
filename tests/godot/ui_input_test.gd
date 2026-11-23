@@ -35,7 +35,7 @@ func run() -> Dictionary:
 			return {"count": count, "failures": failures}
 		var screen = main.active_screen_controller
 		check(screen.fixed_footer != null, "desktop selection keeps its start action docked")
-		var skip = find_button(main.root_box, "바로 시작 · 전략 고르기")
+		var skip = find_button(main.root_box, "일반 시작 · 전략 고르기")
 		await click(skip, tree)
 		check(screen.strategy_box.visible and not main.pending_guided_run, "quick start reveals strategies through actual input")
 		await tree.process_frame
@@ -86,7 +86,7 @@ func run() -> Dictionary:
 			await tree.process_frame
 			main.player_profile["learning_stage"] = 0
 			main.pending_guided_run = true
-			main._init_run(race)
+			main._init_run(race, "", 1)
 			main._apply_root_layout()
 			main.run_flow.prepare_battle("normal")
 			battle = main.battle_screen

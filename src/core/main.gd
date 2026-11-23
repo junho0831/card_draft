@@ -65,6 +65,7 @@ var player_profile := {}
 var current_run := {}
 var collection_filter := "전체"
 var active_screen := "main_menu"
+const Experience = preload("res://src/services/run_experience.gd")
 const Onboarding = preload("res://src/services/onboarding_service.gd")
 const StartingStrategies = preload("res://src/services/starting_strategy_service.gd")
 var pending_strategy_id := ""
@@ -556,13 +557,13 @@ func _lesson_description() -> String:
 	return Onboarding.description(current_run)
 
 func _start_new_run() -> void:
-	pending_guided_run = int(player_profile.get("learning_stage", 0)) < 5
+	pending_guided_run = Experience.intro_available(player_profile)
 	pending_race_selection_id = "human"
 	pending_strategy_id = ""
 	run_flow.start_new_run()
 
-func _init_run(race_id: String, strategy_id: String = "") -> void:
-	run_flow.init_run(race_id, strategy_id)
+func _init_run(race_id: String, strategy_id: String = "", rules_version: int = 2) -> void:
+	run_flow.init_run(race_id, strategy_id, rules_version)
 
 func _show_race_selection() -> void:
 	active_screen = "race_selection"
@@ -1094,6 +1095,8 @@ func _remove_card_from_run(card_id: String) -> void:
 	if index != -1:
 		deck_ids.remove_at(index)
 	current_run["deck_ids"] = deck_ids
+	if String(current_run.get("opening_reward_card", "")) == card_id and index != -1:
+		current_run.erase("opening_reward_card")
 	current_run["pending_subscreen"] = {}
 	_save_run()
 	match source:
@@ -1119,6 +1122,8 @@ func _upgrade_card_in_run(card_id: String) -> void:
 	var index := deck_ids.find(card_id)
 	if index != -1:
 		deck_ids[index] = upgraded_id
+		if String(current_run.get("opening_reward_card", "")) == card_id:
+			current_run["opening_reward_card"] = upgraded_id
 	current_run["deck_ids"] = deck_ids
 	var pending_subscreen: Dictionary = current_run.get("pending_subscreen", {})
 	var source := String(pending_subscreen.get("source", ""))
@@ -1156,6 +1161,7 @@ func _finish_run(is_win: bool) -> void:
 		# Stable across reloads, including a crash between profile and run saves.
 		run_id = "legacy-" + JSON.stringify([current_run.get("seed", 0), current_run.get("started_at", 0), current_run.get("race_id", "human")]).sha256_text()
 		current_run["run_id"] = run_id
+	Experience.end_assistance(current_run, player_profile)
 	var ledger: Dictionary = player_profile.get("settled_run_ids", {})
 	var already_settled := ledger.has(run_id)
 	var legacy_settled := not already_settled and current_run.has("earned_soul_stones") and float(current_run.get("finished_at", 0)) > 0.0
@@ -1182,11 +1188,28 @@ func _finish_run(is_win: bool) -> void:
 	_save_run()
 	_show_run_result(is_win)
 
+func _try_other_strategy() -> void:
+	var race := _current_race_id()
+	var previous := String(current_run.get("strategy_id", ""))
+	var choices: Array[Dictionary] = StartingStrategies.for_race(race)
+	var next_id := ""
+	for choice in choices:
+		if String(choice.id) != previous:
+			next_id = String(choice.id)
+			break
+	_start_new_run()
+	pending_race_selection_id = race
+	pending_strategy_id = next_id
+	pending_guided_run = false
+	_show_race_selection()
+
 func _return_to_main_after_run() -> void:
 	_clear_run()
 	_show_main_menu()
 
 func _abandon_run() -> void:
+	Experience.end_assistance(current_run, player_profile)
+	_save_profile()
 	_clear_run()
 	_show_main_menu()
 

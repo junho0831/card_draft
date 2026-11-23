@@ -14,9 +14,11 @@ func run() -> Dictionary:
 	main.set_meta("disable_window_mode_changes", true)
 	Engine.get_main_loop().root.add_child(main)
 	main.player_profile["learning_stage"] = 0
+	main.player_profile["first_run_v2_started"] = false
+	main.player_profile["first_intro_completed"] = false
 	main._start_new_run()
 	check(main.pending_guided_run, "new player defaults to guided run")
-	main._init_run("human")
+	main._init_run("human", "", 1)
 	check(main.current_run.map_nodes[0].nodes == [["battle"], ["lesson_reward"], ["battle"], ["rest"], ["boss"]], "first act uses five lesson stages")
 	check(main.current_run.relic_ids.is_empty(), "relics wait until after the first boss")
 	for id in main.current_run.deck_ids:
@@ -142,7 +144,7 @@ func run() -> Dictionary:
 	check(main.current_run.relic_ids.has("knight_banner"), "starting relic arrives in act two")
 	main._start_new_run()
 	check(not main.pending_guided_run, "returning player defaults to full play")
-	main._init_run("elf")
+	main._init_run("elf", "", 1)
 	check(not main.current_run.get("guided_run", false), "quick start retains normal route")
 	check(Lesson.stage({}) == 5, "legacy runs keep all mechanics unlocked")
 	check(Lesson.description({"guided_run": true, "lesson_resume_stage": 3, "current_node_index": 0}).is_empty(), "learned lessons are not explained again")

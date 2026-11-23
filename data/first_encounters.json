@@ -1,0 +1,26 @@
+{
+	"human": {
+		"strategy_id": "human_legion",
+		"relic_id": "knight_banner",
+		"enemy_hp": 12,
+		"opening_hand": ["militia", "militia", "knight_spearman", "captain_order", "royal_standard"],
+		"first_rewards": ["royal_standard", "wind_quiver", "corpse_explosion"],
+		"reward_reasons": ["여러 아군을 함께 강화", "공격하며 다음 카드 확보", "아군 하나를 희생해 적 전열 정리"]
+	},
+	"elf": {
+		"strategy_id": "elf_cycle",
+		"relic_id": "world_tree_leaf",
+		"enemy_hp": 14,
+		"opening_hand": ["forest_archer", "elven_insight", "gale_shot", "gale_shot", "elf_ranger"],
+		"first_rewards": ["wind_quiver", "war_horn", "moonwell"],
+		"reward_reasons": ["공격하며 드로우 연계 준비", "지원병을 불러 바로 공격", "회복하며 다음 턴 준비"]
+	},
+	"undead": {
+		"strategy_id": "undead_sacrifice",
+		"relic_id": "necromancer_ring",
+		"enemy_hp": 12,
+		"opening_hand": ["bone_soldier", "bone_soldier", "bone_armor", "corpse_explosion", "call_of_dead"],
+		"first_rewards": ["bone_armor", "elven_insight", "healing_potion"],
+		"reward_reasons": ["희생할 아군의 사망 피해 강화", "카드를 뽑아 다음 연계 준비", "체력을 회복해 다음 전투 대비"]
+	}
+}

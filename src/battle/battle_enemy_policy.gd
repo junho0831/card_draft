@@ -36,6 +36,15 @@ static func card_priority(card: Dictionary, tags: Array, has_allies: bool) -> in
 static func boss_pattern(enemy: Dictionary, next_turn: int, field_size: int) -> Dictionary:
 	if String(enemy.get("tier", "")) != "boss":
 		return {}
+	if int(enemy.get("rules_version", 1)) >= 2:
+		match String(enemy.get("id", "")):
+			"border_guardian":
+				return {"kind": "buff" if field_size > 0 else "cancelled", "amount": 2, "text": "예고한 선봉 공격 +2 · 먼저 처치하면 취소" if field_size > 0 else "선봉 없음 · 강화 취소"} if next_turn % 2 == 0 else {"kind": "wait", "text": "다음 짝수 적 턴에 선봉 강화"}
+			"undead_king":
+				var count := mini(2, maxi(0, 5 - field_size)) if next_turn % 2 == 0 else 0
+				return {"kind": "summon" if count > 0 else "wait", "count": count, "text": "해골 %d기 증원 · 이번 턴 공격 불가" % count if count > 0 else ("증원 공간 없음" if next_turn % 2 == 0 else "다음 짝수 적 턴에 해골 2기 증원")}
+			"necro_lord":
+				return {"kind": "curse", "amount": 1, "text": "저주 +1 · 다음 내 턴에 피해"}
 	match String(enemy.get("id", "")):
 		"border_guardian":
 			return {"kind": "buff", "text": "선봉 공격 +1" if field_size > 0 else "선봉 없음 · 강화 불가"}

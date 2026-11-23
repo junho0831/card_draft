@@ -1,6 +1,7 @@
 extends RefCounted
 class_name RewardScreen
 
+const Experience = preload("res://src/services/run_experience.gd")
 const ButtonMetrics = preload("res://src/ui/styles/button_metrics.gd")
 const Fantasy = preload("res://src/ui/fantasy_components.gd")
 const EconomyDetail = preload("res://src/ui/components/economy_detail_view.gd")
@@ -295,6 +296,8 @@ func _card_choice_role(card_id: String) -> String:
 	if bool(Dictionary(main.current_run.get("pending_card_reward", {})).get("lesson_equipment", false)):
 		return "아군 한 명 강화 · 다음 전투에서 사용"
 	var reward: Dictionary = main.current_run.get("pending_card_reward", {})
+	if Experience.is_v2(main.current_run):
+		return String(Dictionary(reward.get("choice_roles", {})).get(card_id, "성장 방향"))
 	var index := (reward.get("choices", []) as Array).find(card_id)
 	if String(reward.get("battle_tier", "")) == "boss":
 		return ["보스 영입", "주력 강화", "보조 연계"][clampi(index, 0, 2)]
@@ -307,6 +310,7 @@ func _claim_card_reward(card_id: String) -> void:
 	if main.audio_manager != null:
 		main.audio_manager.play_sound("click")
 	(main.current_run.get("deck_ids", []) as Array).append(card_id)
+	Experience.claim_reward(main.current_run, reward, card_id)
 	if bool(reward.get("lesson_equipment", false)):
 		main.current_run["lesson_equipment_id"] = card_id
 	_finalize_reward()
@@ -352,6 +356,11 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 	gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	gold.tooltip_text = main._lesson_description()
 	resources.add_child(gold)
+	if Experience.assisted(main.current_run):
+		var benefit := EconomyDetail.comparison_label(main, "첫 런 · 고른 카드는 다음 전투 첫 손패에 나옵니다", EconomyDetail.MUTED, 12)
+		benefit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		resources.add_child(benefit)
+		resources.move_child(benefit, 0)
 	if desktop and not main._lesson_description().is_empty():
 		body.add_child(EconomyDetail.comparison_label(main, main._lesson_description(), EconomyDetail.MUTED, 14))
 	if not _has_relic_choice(reward) and not _selected_reward_relic(reward).is_empty():
@@ -360,7 +369,7 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 	row.add_theme_constant_override("separation", 20)
 	body.add_child(row)
 	var recommended := _recommended_reward_card(reward)
-	selected_card_id = String(recommended.get("id", ""))
+	selected_card_id = "" if Experience.is_v2(main.current_run) else String(recommended.get("id", ""))
 	var cards := HBoxContainer.new()
 	cards.name = "EconomyOffers"
 	cards.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -375,9 +384,19 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 		stack.add_theme_constant_override("separation", 6 if desktop else 2)
 		cards.add_child(stack)
 		stack.add_child(EconomyDetail.comparison_label(main, _card_choice_role(String(id)), EconomyDetail.MUTED, 14))
-		# Include the resource row's separation so the card clears the mobile scroll edge.
+		# Reserve space for the benefit and two-line reason above each offer.
 		var reserved_height := 230 if _has_relic_choice(reward) else 194
+		if Experience.is_v2(main.current_run): reserved_height += 52
 		var card_height := 330 if desktop else int(clampf(main._layout_viewport_size().y - reserved_height, 128, 270))
+		if Experience.is_v2(main.current_run):
+			var reason := String(Dictionary(reward.get("choice_reasons", {})).get(String(id), main._card_effect_summary(card)))
+			var reason_label := EconomyDetail.comparison_label(main, reason, EconomyDetail.MUTED, 12)
+			reason_label.custom_minimum_size = Vector2(int(card_height * 2.0 / 3.0), 38)
+			reason_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			reason_label.max_lines_visible = 2
+			reason_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			reason_label.tooltip_text = reason
+			stack.add_child(reason_label)
 		var face := EconomyDetail.offer_face(main, card, int(card_height * 2.0 / 3.0), card_height, not desktop)
 		face.name = "EconomyOffer_" + String(id)
 		stack.add_child(face)
@@ -413,7 +432,11 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 	EconomyDetail.size_action_labels(reference_claim, claim_labels, 250)
 	reference_claim.disabled = not _relic_choice_ready(reward)
 	footer.add_child(reference_claim)
-	_select_reference_reward(selected_card_id)
+	if selected_card_id.is_empty():
+		reference_reason.text = "다음 전투에서 시도할 카드를 고르세요"
+		reference_claim.disabled = true
+	else:
+		_select_reference_reward(selected_card_id)
 	if not desktop:
 		screen_action_dock = EconomyDetail.pin_mobile_footer(main, body, footer)
 
@@ -422,7 +445,10 @@ func _inspect_reference_reward(card_id: String) -> void:
 	_show_card_comparison(card_id)
 
 func _select_reference_reward(card_id: String) -> void:
+	if not reference_cards.has(card_id):
+		return
 	selected_card_id = card_id
+	reference_claim.disabled = not _relic_choice_ready(main.current_run.get("pending_card_reward", {}))
 	for id in reference_cards:
 		EconomyDetail.select_offer(reference_cards[id], id == card_id)
 	var card: Dictionary = main.card_db.get_card(card_id)

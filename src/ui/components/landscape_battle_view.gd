@@ -23,6 +23,7 @@ var hero_bars: Array[ProgressBar] = []
 var enemy_hero_hint: Label
 var phase_badge: Label
 var center_guidance: Label
+var boss_telegraph: Label
 var intent_detail: Label
 var hud_hp_label: Label
 var hud_gold_label: Label
@@ -134,6 +135,12 @@ func setup(owner_battle, old_root: Control, action_panel: Control) -> void:
 		ButtonMetrics.apply(menu_button, "compact", 60)
 	header.add_child(menu_button)
 	battle.battle_guidance_label.hide()
+	if battle.main.Experience.is_v2(battle.main.current_run) and battle.battle_tier == "boss":
+		boss_telegraph = label("", 12 if compact_board else 14)
+		boss_telegraph.name = "BossTelegraph"
+		boss_telegraph.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		boss_telegraph.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		page.add_child(boss_telegraph)
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", 8)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -860,6 +867,11 @@ func refresh_labels() -> void:
 	center_guidance.tooltip_text = center_guidance.text
 	if compact_board and battle.main.Onboarding.first_battle(battle.main.current_run):
 		center_guidance.text = _compact_first_play_guidance()
+	if is_instance_valid(boss_telegraph):
+		var pattern: Dictionary = battle._next_boss_pattern()
+		boss_telegraph.text = "다음 적 턴" + " · " + String(pattern.get("text", ""))
+		if String(pattern.get("kind", "")) == "curse":
+			boss_telegraph.text += " · 다음 내 턴 저주 피해 %d" % battle._predicted_curse_damage(pattern)
 	intent_detail.text = battle._battle_choice_detail_text()
 	SharedStyles.apply_role_button(battle.recommended_action_button, "secondary", Tokens.BORDER, Color.TRANSPARENT, 14)
 	if compact_board:
@@ -876,6 +888,18 @@ func refresh_labels() -> void:
 	exhausted_edge.visible = not battle.end_turn_button.disabled and bool(battle._turn_action_state().exhausted)
 
 func _compact_first_play_guidance() -> String:
+	if battle.main.Experience.first_battle(battle.main.current_run):
+		if not battle.pending_action.is_empty(): return "아군을 선택 · 취소 가능"
+		if battle.selected_attacker >= 0: return "강조된 적을 눌러 공격"
+		if battle._is_player_input_locked(): return "상대 행동을 기다리세요"
+		if not String(battle.main.current_run.get("intro_payoff", "")).is_empty() and Time.get_ticks_msec() < battle.interaction_hint_until:
+			return {"human": "소환 연계 → 군단 강화 성공!", "elf": "드로우 연계 → 사격 강화 성공!", "undead": "희생 → 피해와 부활 성공!"}.get(battle.main._current_race_id(), "세력 연계 성공!")
+		var state: Dictionary = battle._intro_action_state()
+		if String(state.get("kind", "")) == "race_power":
+			return {"human": "왕국의 집결 · 군단 강화", "elf": "바람의 순환 · 마나 +2", "undead": "죽음의 계약 · 해골 희생"}.get(battle.main._current_race_id(), "필살기를 사용하세요")
+		if String(state.get("kind", "")) == "play_card":
+			var card: Dictionary = battle.player.hand[int(state.card_index)]
+			return {"militia": "민병대 2장 → 즉시 공격", "forest_archer": "숲의 궁수로 드로우 시작", "elven_insight": "통찰로 카드 이어 받기", "gale_shot": "질풍 사격 · 세 번째 카드 강화", "bone_soldier": "해골 소환 → 희생 준비"}.get(String(card.id), "카드를 사용하세요")
 	if battle.game_over:
 		return "전투 종료"
 	var state: Dictionary = battle._recommended_action_state()

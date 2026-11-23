@@ -3,6 +3,7 @@ extends SceneTree
 const TestStorage = preload("res://src/services/game_storage.gd")
 
 const TEST_SCRIPTS := [
+	preload("res://tests/godot/run_experience_test.gd"),
 	preload("res://tests/godot/tabletop_theme_test.gd"),
 	preload("res://tests/godot/frontier_battle_test.gd"),
 	preload("res://tests/godot/frontier_cards_test.gd"),

@@ -21,7 +21,7 @@ godot --version
 godot --path .
 ```
 
-기본 시작 씬인 `src/core/Main.tscn`이 실행된다. 메인 메뉴에서 `새 런 시작` 또는 `이어하기`를 선택한다. 처음 시작하면 단계별 학습이 기본이며, 세력 선택 화면의 `바로 시작`으로 일반 런을 시작할 수 있다.
+기본 시작 씬인 `src/core/Main.tscn`이 실행된다. 메인 메뉴에서 `새 런 시작` 또는 `이어하기`를 선택한다. 처음 시작하면 한 전투의 세력 연계 체험이 기본이며, 세력 선택 화면의 `일반 시작`으로 건너뛸 수 있다.
 
 ### Godot 에디터에서 실행
 
@@ -133,7 +133,7 @@ godot --headless --path . -s res://tests/godot/validate_ui_captures.gd -- --test
 godot --path . -s res://tests/godot/capture_ui_responsive.gd -- --test-data-dir=/tmp/card-draft-ui-mobile --single-viewport mobile_844x390 844 390
 ```
 
-### 단계별 학습 화면
+### 기존 저장의 단계별 학습 화면
 
 ```bash
 godot --resolution 390x844 --path . -s res://tests/godot/capture_onboarding.gd -- --test-data-dir=/tmp/card-draft-onboarding-ui
@@ -148,6 +148,16 @@ xvfb-run -a godot --resolution 390x844 --path . -s res://tests/godot/capture_onb
 ```
 
 캡처 생성 여부와 종료 로그의 스크립트 오류·리소스 경고를 별도로 확인한다. 과거 검사 통과를 현재 빌드의 검증 결과로 간주하지 않는다.
+
+## 새 런 체험과 보스 검사
+
+```bash
+godot --headless --path . -s res://tests/godot/verify_run_experience.gd -- --test-data-dir=/tmp/card-draft-v2-check
+xvfb-run -a godot --path . -s res://tests/godot/capture_run_experience.gd -- --test-data-dir=/tmp/card-draft-v2-mobile --mobile
+xvfb-run -a godot --path . -s res://tests/godot/capture_run_experience.gd -- --test-data-dir=/tmp/card-draft-v2-desktop
+```
+
+화면 검사는 실제 GUI 이벤트로 세력 선택·카드 사용·필살기·보상 획득을 확인하고 PNG 및 `rendered_checks.json`을 만든다. 이후 첫 전투 마무리는 기존 자동 입력 실행기를 사용한다. 보스 예고·결과 화면은 별도로 구성한 검증 상황이며 사람의 실제 보스 완주 증거가 아니다. 원래 5단계 학습은 `onboarding_test.gd`에서 버전 1을 명시해 계속 검사한다.
 
 ## 저장 경로와 실행 시 주의점
 

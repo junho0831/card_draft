@@ -29,8 +29,19 @@ func build(body: VBoxContainer, act_data: Dictionary) -> void:
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	summary.max_lines_visible = 2
 	summary.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	if phone_landscape and main.Experience.is_v2(main.current_run):
+		summary.text = summary.text.replace("\n", " · ")
+		summary.max_lines_visible = 1
 	body.add_child(summary)
-	if not main._lesson_description().is_empty():
+	if main.Experience.is_v2(main.current_run):
+		var boss: Dictionary = main.Experience.boss_for_run(main.current_run, main.enemy_service)
+		var preview: Label = main._make_label("이번 막 보스 · %s · %s" % [boss.get("name", ""), main.Experience.boss_summary(String(boss.get("id", "")))], 13, main.ui.UI_TOKENS.TEXT_SECONDARY)
+		preview.name = "MapBossPreview"
+		preview.add_theme_font_size_override("font_size", 12 if phone_landscape else 13)
+		preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		body.add_child(preview)
+		body.move_child(preview, 0)
+	if not main.Experience.is_v2(main.current_run) and not main._lesson_description().is_empty():
 		body.add_child(main._make_label(main._lesson_description(), 14, main.ui.UI_TOKENS.TEXT_SECONDARY))
 	_mount_map_action_dock(body)
 
@@ -107,7 +118,7 @@ func _make_map_panel(compact: bool) -> PanelContainer:
 	var canvas_width: int = maxi(visible_map_width, 184 + step_count * node_spacing)
 	var canvas_height := maxi(180, int(main._layout_viewport_size().y) - 260)
 	if phone_landscape:
-		canvas_height = maxi(150, int(main._layout_viewport_size().y) - 228)
+		canvas_height = 136 if main.Experience.is_v2(main.current_run) else maxi(150, int(main._layout_viewport_size().y) - 228)
 	map_scroll.custom_minimum_size.y = canvas_height
 	if vertical_route:
 		canvas_width = maxi(460, viewport_width - 610)

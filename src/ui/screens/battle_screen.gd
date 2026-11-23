@@ -4,6 +4,7 @@ const MAX_MANA = 10
 const MAX_FIELD = 5
 const MAX_HAND_VISUAL_SLOTS = 10
 const HAND_SLOT_PREFERENCE = [1, 3, 5, 7, 9, 0, 2, 4, 6, 8]
+const Experience = preload("res://src/services/run_experience.gd")
 const START_HAND = 5
 const STARTING_MAX_MANA = 1
 const TURN_TIME_SECONDS = 0.0
@@ -383,6 +384,10 @@ func _recommended_action_state() -> Dictionary:
 			"guidance": "적 영웅 영역을 누르면 %s가 %d 피해를 줍니다." % [String(selected.get("name", "유닛")), selected_damage],
 		}
 
+	var intro_state := _intro_action_state()
+	if not intro_state.is_empty():
+		return intro_state
+
 	var race_power_state := _recommended_race_power_state()
 	if not race_power_state.is_empty():
 		return race_power_state
@@ -461,6 +466,8 @@ func _boss_pattern_text() -> String:
 	var enemy_data: Dictionary = main.current_run.get("active_enemy", {})
 	if String(enemy_data.get("tier", "")) != "boss":
 		return ""
+	if Experience.is_v2(main.current_run):
+		return "보스 패턴: " + Experience.boss_summary(String(enemy_data.get("id", "")))
 	match String(enemy_data.get("id", "")):
 		"border_guardian":
 			return "보스 패턴: 매 적 턴 선봉 공격 +1"
@@ -474,56 +481,68 @@ func _apply_boss_pattern_on_turn_start() -> void:
 	var enemy_data: Dictionary = main.current_run.get("active_enemy", {})
 	if String(enemy_data.get("tier", "")) != "boss":
 		return
+	var pattern := _next_boss_pattern()
 	battle_state["boss_turn_count"] = int(battle_state.get("boss_turn_count", 0)) + 1
-	var pattern := EnemyPolicy.boss_pattern(enemy_data, int(battle_state["boss_turn_count"]), opponent.field.size())
 	match String(pattern.get("kind", "")):
 		"buff":
-			if not opponent.field.is_empty():
-				opponent.field[0]["attack"] = int(opponent.field[0].get("attack", 0)) + 1
-				_add_log("보스 패턴: 국경 수호자가 선봉 공격력 +1")
-				_record_build_trigger("boss", "선봉 강화", _field_slot_for(opponent, 0), Color(1.0, 0.58, 0.24, 1.0), false)
+			var target_index := _boss_target_index() if Experience.is_v2(main.current_run) else 0
+			if target_index >= 0 and target_index < opponent.field.size():
+				var amount := int(pattern.get("amount", 1))
+				opponent.field[target_index]["attack"] = int(opponent.field[target_index].get("attack", 0)) + amount
+				_add_log("보스 패턴: 예고한 선봉 공격력 +%d" % amount)
+				_record_build_trigger("boss", "선봉 강화", _field_slot_for(opponent, target_index), Color(1.0, 0.58, 0.24, 1.0), false)
+		"cancelled":
+			_add_log("예고한 선봉이 사라져 보스 강화 취소")
 		"summon":
-			if int(battle_state.get("boss_turn_count", 0)) % 3 == 0 and opponent.field.size() < 3:
-				opponent.field.append({
-					"id": "bone_soldier",
-					"name": "왕의 해골",
-					"race": "언데드",
-					"attr": "암흑",
-					"attack": 1,
-					"health": 1,
-					"max_health": 1,
-					"art": 2,
-					"art_id": "bone_soldier",
-					"can_attack": false,
-					"attack_wait_reason": "summoned",
-				})
+			for i in range(int(pattern.get("count", 1))):
+				if opponent.field.size() >= MAX_FIELD: break
+				opponent.field.append({"id": "bone_soldier", "name": "왕의 해골", "race": "언데드", "attr": "암흑",
+					"attack": 1, "health": 1, "max_health": 1, "art": 2, "art_id": "bone_soldier",
+					"can_attack": false, "attack_wait_reason": "summoned"})
 				_add_log("보스 패턴: 언데드 왕이 해골 지원 소환")
 				_record_build_trigger("boss", "해골 소환", _field_slot_for(opponent, opponent.field.size() - 1), Color(0.76, 0.5, 1.0, 1.0), false)
 		"curse":
-			player["curses"] = int(player.get("curses", 0)) + 1
+			player["curses"] = int(player.get("curses", 0)) + int(pattern.get("amount", 1))
 			_add_log("보스 패턴: 강령술사 군주가 저주 +1")
 			_record_build_trigger("boss", "저주 +1", _hero_target_for_player(true), Color(0.76, 0.5, 1.0, 1.0), false)
+
+func _boss_target_index() -> int:
+	var id := int(battle_state.get("boss_target_id", -1))
+	for i in range(opponent.field.size()):
+		if int(opponent.field[i].get("battle_unit_id", -2)) == id and int(opponent.field[i].get("health", 0)) > 0:
+			return i
+	return -1
+
+func _next_boss_pattern() -> Dictionary:
+	var enemy: Dictionary = main.current_run.get("active_enemy", {})
+	var pattern := EnemyPolicy.boss_pattern(enemy, int(battle_state.get("boss_turn_count", 0)) + 1, opponent.field.size())
+	if Experience.is_v2(main.current_run) and String(enemy.get("id", "")) == "border_guardian" and String(pattern.get("kind", "")) in ["buff", "cancelled"] and _boss_target_index() < 0:
+		return {"kind": "cancelled", "text": "예고한 선봉 처치 · 강화 취소" if int(battle_state.get("boss_target_id", -1)) >= 0 else "선봉 없음 · 강화 취소"}
+	return pattern
 
 func _enemy_threats() -> Array[Dictionary]:
 	var threats: Array[Dictionary] = []
 	var enemy: Dictionary = main.current_run.get("active_enemy", {})
-	var pattern: Dictionary = EnemyPolicy.boss_pattern(enemy, int(battle_state.get("boss_turn_count", 0)) + 1, opponent.field.size())
+	var pattern: Dictionary = _next_boss_pattern()
 	for i in range(opponent.field.size()):
 		var unit: Dictionary = opponent.field[i]
 		if current_player == "opponent" and not bool(unit.get("can_attack", false)):
 			continue
 		var damage := _calculate_damage(unit, false, opponent, int(unit.get("attack", 0)))
-		if current_player == "player" and i == 0 and String(pattern.get("kind", "")) == "buff":
-			damage += 1
+		if current_player == "player" and i == (_boss_target_index() if Experience.is_v2(main.current_run) else 0) and String(pattern.get("kind", "")) == "buff":
+			damage += int(pattern.get("amount", 1))
 		var target_index := EnemyPolicy.attack_target(unit, player.field, damage)
 		if target_index < 0:
 			var preview_unit := unit.duplicate(true)
-			if current_player == "player" and i == 0 and String(pattern.get("kind", "")) == "buff":
-				preview_unit["attack"] = int(preview_unit.get("attack", 0)) + 1
+			if current_player == "player" and i == (_boss_target_index() if Experience.is_v2(main.current_run) else 0) and String(pattern.get("kind", "")) == "buff":
+				preview_unit["attack"] = int(preview_unit.get("attack", 0)) + int(pattern.get("amount", 1))
 			damage = _predict_hero_attack_damage(preview_unit, opponent, true)
 		var target_name := "영웅" if target_index < 0 else String(player.field[target_index].get("name", "아군"))
 		threats.append({"source_index": i, "source_id": int(unit.get("battle_unit_id", -1)), "source_name": String(unit.get("name", "적")), "target_index": target_index, "target_name": target_name, "damage": damage})
 	return threats
+
+func _predicted_curse_damage(pattern: Dictionary) -> int:
+	return int(player.get("curses", 0)) + (int(pattern.get("amount", 1)) if current_player == "player" and String(pattern.get("kind", "")) == "curse" else 0)
 
 func _next_enemy_action_text(compact: bool = false) -> String:
 	var groups: Dictionary = {}
@@ -538,9 +557,13 @@ func _next_enemy_action_text(compact: bool = false) -> String:
 	if compact and parts.size() > 1:
 		parts = [parts[0], "외 %d개 대상" % (parts.size() - 1)]
 	var enemy: Dictionary = main.current_run.get("active_enemy", {})
-	var pattern: Dictionary = EnemyPolicy.boss_pattern(enemy, int(battle_state.get("boss_turn_count", 0)) + 1, opponent.field.size())
+	var pattern: Dictionary = _next_boss_pattern()
 	if not pattern.is_empty():
 		parts.append("보스: " + String(pattern.get("text", "")))
+	if Experience.is_v2(main.current_run):
+		var curse_damage := _predicted_curse_damage(pattern)
+		if curse_damage > 0:
+			parts.append("다음 내 턴 저주 피해 %d" % curse_damage)
 	return "현재 전장 기준: %s · 추가 효과 미확정" % ((" · " if compact else "\n").join(parts) if not parts.is_empty() else "공격 없음")
 
 func _battle_choice_detail_text() -> String:
@@ -563,7 +586,7 @@ func _battle_choice_detail_text() -> String:
 	return "\n".join(parts)
 
 func _uses_tutorial_guidance() -> bool:
-	return main.Onboarding.stage(main.current_run) < 5
+	return main.Onboarding.first_battle(main.current_run) or main.Onboarding.stage(main.current_run) < 5
 
 func _battle_choice_data() -> Dictionary:
 	var targets: Array[Dictionary] = []
@@ -590,7 +613,7 @@ func _battle_choice_data() -> Dictionary:
 				"ally_after_hp": int(attacker.health), "outcome": "피해 %d%s" % [damage, " · 승리" if damage >= int(opponent.health) else ""],
 				"counter": 0, "lethal": false, "overflow": 0, "removed_threats": []})
 	var enemy: Dictionary = main.current_run.get("active_enemy", {})
-	var pattern := EnemyPolicy.boss_pattern(enemy, int(battle_state.get("boss_turn_count", 0)) + 1, opponent.field.size())
+	var pattern := _next_boss_pattern()
 	return {"threats": threats, "boss": String(pattern.get("text", "")),
 		"attacker": String(attacker.get("name", "")), "targets": targets}
 
@@ -1020,6 +1043,10 @@ func _add_field_lane(parent: VBoxContainer, lane: HBoxContainer, lane_height: in
 	parent.add_child(lane_scroll)
 
 func _battle_reward_choices() -> Array[String]:
+	if Experience.first_battle(main.current_run):
+		var ids: Array[String] = []
+		ids.assign(Experience.encounter(main._current_race_id()).get("first_rewards", []))
+		return ids
 	if main.Onboarding.first_battle(main.current_run):
 		return []
 	if battle_tier == "boss":
@@ -1052,7 +1079,7 @@ func _apply_battle_victory_rewards() -> Dictionary:
 	main.current_run["gold"] = int(main.current_run.get("gold", 0)) + gold_reward
 	main.current_run["gold_earned"] = int(main.current_run.get("gold_earned", 0)) + gold_reward
 	main.current_run["enemies_defeated"] = int(main.current_run.get("enemies_defeated", 0)) + 1
-	return {
+	var reward := {
 		"choices": _battle_reward_choices(),
 		"bonus_relic": bonus_relic,
 		"relic_choices": relic_choices,
@@ -1062,6 +1089,8 @@ func _apply_battle_victory_rewards() -> Dictionary:
 		"objective_bonus": objective_bonus,
 		"objective_title": String(objective.get("title", "")),
 	}
+	Experience.prepare_reward(main.current_run, reward)
+	return reward
 
 func _finish_player_defeat() -> void:
 	game_over = true
@@ -1119,7 +1148,7 @@ func _reset_battle_state() -> void:
 	}
 
 func _create_battle_objective() -> Dictionary:
-	if main._lesson_stage() < 5:
+	if main._lesson_stage() < 5 or Experience.first_battle(main.current_run):
 		return {}
 	var node_index := int(main.current_run.get("current_node_index", 0))
 	var seed_value := int(main.current_run.get("seed", 0)) + node_index * 31
@@ -1147,11 +1176,17 @@ func _record_player_hero_damage(old_health: int) -> void:
 		_record_objective_event("hero_damage", damage_taken)
 
 func _prepare_battle(tier: String) -> void:
-	var enemy: Dictionary = main.enemy_service.pick_enemy(int(main.current_run.get("act", 1)), tier)
+	var enemy: Dictionary
+	if Experience.is_v2(main.current_run) and tier == "boss":
+		enemy = Experience.boss_for_run(main.current_run, main.enemy_service)
+	else:
+		enemy = main.enemy_service.pick_enemy(int(main.current_run.get("act", 1)), tier)
 	if tier == "normal" and int(main.current_run.get("act", 1)) == 1 and int(main.current_run.get("current_node_index", 0)) == 0:
 		var intro_enemy: Dictionary = main.enemy_service.enemy_by_id("goblin_raider")
 		if not intro_enemy.is_empty():
 			enemy = intro_enemy
+	if Experience.first_battle(main.current_run):
+		enemy["base_hp"] = int(Experience.encounter(main._current_race_id()).get("enemy_hp", 12))
 	if enemy.is_empty():
 		_show_message("적 데이터를 준비하지 못했습니다. 런을 다시 시작해주세요.", "_show_main_menu")
 		return
@@ -1342,6 +1377,7 @@ func _work_on_race_power_pressed(target_unit_id: int = -1) -> void:
 			_resolve_human_race_power()
 	input_locked = false
 	_record_objective_event("race_power")
+	_update_intro_payoff()
 	_apply_damage_juice(old_player_hp, old_opponent_hp)
 	_refresh_ui()
 	_play_race_power_feedback()
@@ -1468,6 +1504,10 @@ func _resolve_card_combo(card: Dictionary) -> void:
 
 func _play_combo_finisher_feedback(result: Dictionary) -> void:
 	var tag := String(result.get("tag", ""))
+	if Experience.is_v2(main.current_run):
+		var finishers: Array = main.current_run.get("run_finishers", [])
+		finishers.append(String(result.get("headline", "연계 피니시")))
+		main.current_run["run_finishers"] = finishers
 	var headline := String(result.get("headline", "연계 피니시"))
 	var detail := String(result.get("detail", ""))
 	var meta: Dictionary = main._build_tag_meta().get(tag, {})
@@ -2877,6 +2917,9 @@ func _start_turn(side: Dictionary, is_player_turn: bool) -> void:
 	_add_log("%s 턴 시작: 마나 %d/%d" % [side.name, side.mana, side.max_mana])
 	if is_player_turn:
 		input_locked = false
+		if Experience.is_v2(main.current_run):
+			_ensure_battle_unit_ids()
+			battle_state["boss_target_id"] = int(opponent.field[0].get("battle_unit_id", -1)) if not opponent.field.is_empty() else -1
 	else:
 		battle_state["ai_phase"] = "cards"
 	_refresh_ui()
@@ -3273,6 +3316,12 @@ func _work_on_hand_card_pressed(index: int, target_unit_id: int = -1, confirmed:
 	var old_o_hp = int(opponent.health)
 	var had_vanguard := _enemy_vanguard_blocks_hero()
 	main.battle_effects.play_card(player, opponent, card, _battle_effect_context("player", target_unit_id))
+	if Experience.first_battle(main.current_run):
+		var intro_cards: Array = main.current_run.get("intro_cards_played", [])
+		intro_cards.append(_base_card_id(String(card.get("id", ""))))
+		main.current_run["intro_cards_played"] = intro_cards
+		if _base_card_id(String(card.get("id", ""))) == "gale_shot" and int(battle_state.get("cards_played_this_turn", 0)) >= 3:
+			main.current_run["intro_gale_success"] = true
 	if had_vanguard and not _enemy_vanguard_blocks_hero():
 		_record_first_play_action("vanguard_defeated")
 	main.relic_service.on_card_played(main.current_run, battle_state, player)
@@ -3286,6 +3335,7 @@ func _work_on_hand_card_pressed(index: int, target_unit_id: int = -1, confirmed:
 	if card_type == "unit" and player.field.size() > old_field_size:
 		summoned_index = player.field.size() - 1
 		_record_first_play_action("summoned")
+	_update_intro_payoff()
 	var growth: Dictionary = main._build_delta_summary(card)
 	if bool(growth.get("will_activate", false)):
 		_add_log("핵심 시너지 점화: %s" % String(growth.get("headline", "")))
@@ -3940,6 +3990,7 @@ func _check_no_actions_loss() -> void:
 	call_deferred("_finish_exhausted_turn", battle_state, int(battle_state.get("player_turn_count", 0)))
 
 func _can_auto_end_turn() -> bool:
+	if not is_instance_valid(main) or not main.is_inside_tree() or main.is_queued_for_deletion(): return false
 	if leaving_battle or main.Onboarding.first_battle(main.current_run): return false
 	if current_player != "player" or input_locked or game_over or main.active_screen != "battle": return false
 	if not pending_action.is_empty() or selected_attacker >= 0 or battle_detail_visible: return false
@@ -3948,12 +3999,19 @@ func _can_auto_end_turn() -> bool:
 	return bool(_turn_action_state().exhausted)
 
 func _finish_exhausted_turn(state: Dictionary, turn: int) -> void:
+	if not is_instance_valid(main) or not main.is_inside_tree():
+		auto_end_pending = false
+		return
+	var tree: SceneTree = main.get_tree()
 	while not leaving_battle and (inflight_actions > 0 or Time.get_ticks_msec() < floating_text_until):
-		await main.get_tree().process_frame
+		await tree.process_frame
+		if not is_instance_valid(main) or not main.is_inside_tree() or main.is_queued_for_deletion():
+			auto_end_pending = false
+			return
 	if is_same(state, battle_state) and int(battle_state.get("player_turn_count", 0)) == turn and _can_auto_end_turn():
 		if is_instance_valid(landscape_view):
 			landscape_view.center_guidance.text = "행동 완료 · 상대 턴"
-		await main.get_tree().create_timer(0.6).timeout
+		await tree.create_timer(0.6).timeout
 		if is_same(state, battle_state) and int(battle_state.get("player_turn_count", 0)) == turn and _can_auto_end_turn():
 			_add_log("더 이상 할 수 있는 행동이 없어 턴을 종료합니다.")
 			await _on_end_turn_pressed()
@@ -4485,7 +4543,7 @@ func _finish_battle_victory() -> void:
 	main.current_run["battle_snapshot"] = {}
 	if battle_tier == "boss":
 		main.set_meta("suppress_next_result_victory_audio", true)
-	if bool(main.current_run.get("guided_run", false)) and int(main.current_run.get("act", 1)) == 1 and int(main.current_run.get("current_node_index", 0)) == 0:
+	if not Experience.is_v2(main.current_run) and main.Onboarding.first_battle(main.current_run):
 		main.run_flow.advance_from_current_node()
 		return
 	main.current_run["pending_card_reward"] = reward
@@ -5460,6 +5518,8 @@ func start_battle() -> void:
 				var equipment: Dictionary = player.deck.pop_at(i)
 				player.deck.append(equipment)
 				break
+	if Experience.is_v2(main.current_run):
+		Experience.arrange_opening(player.deck, main.current_run)
 	_draw_cards(player, START_HAND)
 	_draw_cards(opponent, mini(START_HAND, opponent.deck.size()))
 	_reset_battle_state()
@@ -5823,6 +5883,12 @@ func _first_play_guidance() -> String:
 	if _is_player_input_locked():
 		return "상대 행동이 끝나면 직접 조작할 수 있습니다."
 	var state: Dictionary = _recommended_action_state()
+	if Experience.first_battle(main.current_run):
+		var payoff := String(main.current_run.get("intro_payoff", ""))
+		if state.has("intro_guidance"):
+			return String(state.intro_guidance)
+		if not payoff.is_empty() and String(state.get("kind", "")).contains("attack"):
+			return payoff + " · 공격 가능한 아군으로 마무리하세요"
 	match String(state.get("kind", "wait")):
 		"play_card":
 			var index: int = int(state.get("card_index", -1))
@@ -5855,6 +5921,8 @@ func _show_first_play_help(state: Dictionary) -> void:
 	var target: Control = null
 	var focus_target: Dictionary = {}
 	match String(state.get("kind", "wait")):
+		"race_power":
+			target = race_power_button
 		"play_card":
 			var index := int(state.get("card_index", -1))
 			if index >= 0 and index < player.hand.size():
@@ -5880,6 +5948,56 @@ func _show_first_play_help(state: Dictionary) -> void:
 		target = landscape_view.resolve_focus(focus_target)
 	if target != null and is_instance_valid(target):
 		_spawn_target_glow(target, Color(1.0, 0.82, 0.3), 0.72)
+
+func _intro_action_state() -> Dictionary:
+	if not Experience.first_battle(main.current_run) or not String(main.current_run.get("intro_payoff", "")).is_empty():
+		return {}
+	var played: Array = main.current_run.get("intro_cards_played", [])
+	var desired := ""
+	var use_power := false
+	var hint := ""
+	match main._current_race_id():
+		"human":
+			desired = "militia" if played.count("militia") < 2 else ""
+			use_power = desired.is_empty()
+			hint = "민병대를 이어 소환하세요 · 두 번째 소환은 바로 공격합니다"
+		"elf":
+			use_power = not bool(battle_state.get("race_power_used", false))
+			if not played.has("forest_archer"): desired = "forest_archer"
+			elif not played.has("elven_insight"): desired = "elven_insight"
+			else: desired = "gale_shot"
+			hint = "숲의 궁수 → 엘프의 통찰 → 질풍 사격 · 세 번째 카드의 사격 강화"
+		"undead":
+			desired = "bone_soldier" if not played.has("bone_soldier") else ""
+			use_power = desired.is_empty()
+			hint = "해골 병사를 소환하세요 · 희생하면 사망 피해와 부활이 생깁니다"
+	if use_power and _can_use_race_power():
+		return {"kind": "race_power", "intro_guidance": "필살기를 직접 누르세요 · " + String(main._current_race_meta().get("power_text", ""))}
+	for i in range(player.hand.size()):
+		var card: Dictionary = player.hand[i]
+		if String(card.get("id", "")) == desired and _can_play_card(player, card, "player"):
+			return {"kind": "play_card", "card_index": i, "intro_guidance": hint}
+	return {}
+
+func _update_intro_payoff() -> void:
+	if not Experience.first_battle(main.current_run) or not String(main.current_run.get("intro_payoff", "")).is_empty():
+		return
+	var played: Array = main.current_run.get("intro_cards_played", [])
+	var text := ""
+	match main._current_race_id():
+		"human":
+			if played.count("militia") >= 2 and bool(battle_state.get("race_power_used", false)):
+				text = "소환 연계로 즉시 공격 · 왕국의 집결로 군단 강화!"
+		"elf":
+			if bool(main.current_run.get("intro_gale_success", false)):
+				text = "세 번째 카드로 질풍 사격 강화 · 드로우 연계 성공!"
+		"undead":
+			if played.has("bone_soldier") and bool(battle_state.get("race_power_used", false)) and bool(battle_state.get("necromancer_ring_used", false)):
+				text = "희생으로 영웅 피해 · 사령술사의 반지로 즉시 부활!"
+	if not text.is_empty():
+		main.current_run["intro_payoff"] = text
+		_add_log(text)
+		_show_interaction_hint(text)
 
 func _focus_battle_targets(targets: Array, manual: bool = false) -> void:
 	var session = presentation

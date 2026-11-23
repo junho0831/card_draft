@@ -24,7 +24,7 @@ var seed_start := 20260909
 var case_failed := false
 
 func _configuration() -> Dictionary:
-	return {"schema": 2, "strategy_id": matrix_strategy, "seed_count": seed_count, "seed_start": seed_start}
+	return {"schema": 3, "rules_version": 2, "strategy_id": matrix_strategy, "seed_count": seed_count, "seed_start": seed_start}
 
 func _save_metrics(path: String) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -60,7 +60,7 @@ func _run_all() -> void:
 		if FileAccess.file_exists(checkpoint_path):
 			var saved: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(checkpoint_path))
 			var saved_config: Dictionary = saved.get("configuration", {})
-			if int(saved_config.get("schema", 0)) != 2 or String(saved_config.get("strategy_id", "")) != matrix_strategy or int(saved_config.get("seed_count", 0)) != seed_count or int(saved_config.get("seed_start", 0)) != seed_start:
+			if int(saved_config.get("schema", 0)) != 3 or String(saved_config.get("strategy_id", "")) != matrix_strategy or int(saved_config.get("seed_count", 0)) != seed_count or int(saved_config.get("seed_start", 0)) != seed_start:
 				push_error("Checkpoint configuration mismatch; use a fresh test-data-dir")
 				quit(2)
 				return
@@ -77,6 +77,15 @@ func _run_all() -> void:
 		_save_metrics(TestStorage.path_for("playthrough_metrics.json"))
 		var wins := cases.filter(func(entry): return entry.result == "win").size()
 		print("STRATEGY RESULT: ", matrix_strategy, " wins=", wins, "/", cases.size(), " stalled=", probe_failed)
+		if is_instance_valid(matrix_main):
+			if matrix_main.battle_screen != null:
+				matrix_main.battle_screen.leaving_battle = true
+			matrix_main._clear_screen()
+			matrix_main.queue_free()
+			matrix_main = null
+		await process_frame
+		await process_frame
+		await create_timer(0.65).timeout
 		quit(1 if probe_failed or wins == 0 else 0)
 		return
 	var index := 0
@@ -129,6 +138,9 @@ func _run_case(race: String, elite: bool) -> void:
 	await _capture("01_main_menu")
 	
 	main.player_profile["learning_stage"] = 0 if OS.get_cmdline_user_args().has("--guided") else 5
+	if OS.get_cmdline_user_args().has("--guided"):
+		main.player_profile["first_run_v2_started"] = false
+		main.player_profile["first_intro_completed"] = false
 	if matrix_strategy.is_empty():
 		main._start_new_run()
 	else:

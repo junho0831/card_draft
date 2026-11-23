@@ -80,7 +80,7 @@ func run() -> Dictionary:
 	check(battle._combo_candidate_tags(card)[0] == "summon", "legacy runs retain their original chain priority")
 	main.player_profile["learning_stage"] = 0
 	main.pending_guided_run = true
-	main._init_run("human", "human_elite")
+	main._init_run("human", "human_elite", 1)
 	check(main.current_run.guided_run and not main.current_run.has("strategy_id"), "guided run ignores strategy and retains lessons")
 	main._show_race_selection()
 	screen = main.active_screen_controller

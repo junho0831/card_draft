@@ -19,7 +19,7 @@ Android 설치 조건은 Android 7.0 이상, 64비트 ARM, OpenGL ES 3.0이다. 
 `새 런 → 세력·전략 선택 → 지도 → 전투·이벤트·상점·휴식 → 보스 → 결과`
 
 - 일반 새 런은 2막, 총 10개 지점이다. 10~15분은 목표 시간이며 실측 달성을 의미하지 않는다.
-- 처음에는 단계별 학습을 제공한다. 일반 런에서는 세력별 두 시작 전략을 선택한다.
+- 처음에는 한 전투에서 세력 연계와 필살기를 직접 체험한다. 첫 보상부터 자유롭게 진행하며, 다음 런부터 세력별 두 시작 전략을 선택한다.
 - 카드 정의는 147장이다. 카드와 유물을 획득하며 다른 빌드로 전환할 수 있다.
 - 첫 턴 기본 마나 2, 필드 5칸이며 적 영웅 체력을 0으로 만들면 승리한다.
 - 전투당 세력 필살기 1회와 첫 3연계 피니시를 사용할 수 있다.
@@ -57,7 +57,7 @@ UI를 변경했을 때는 실제 렌더링과 입력을, 런 흐름을 변경했
 | 게임 규칙 | [게임 기획서](docs/game-design.md) |
 | 실행·테스트·저장 격리 | [실행과 테스트](docs/run-and-test.md) |
 | Google Play 테스트 트랙 배포 | [Android 자동 배포](docs/android-auto-deploy.md) |
-| 첫 플레이 학습 | [첫판 경험](docs/first-play-experience.md) |
+| 첫 플레이 학습 | [첫판 경험](docs/first-play-experience.md), [새 런 개편](docs/run-experience-v2.md) |
 | 모바일 입력·스크롤 | [모바일 조작](docs/mobile-controls.md) |
 | 화면 배율·배치 | [반응형 UI](docs/ui-responsive.md) |
 | 코드 구조 | [개발 메모](docs/knowledge.md), [전투 실행·연출 수명](docs/battle-refactoring.md) |

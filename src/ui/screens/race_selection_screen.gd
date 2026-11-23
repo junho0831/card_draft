@@ -39,7 +39,7 @@ func build(body: VBoxContainer) -> void:
 
 	var guidance: PanelContainer = main.ui.make_guidance_banner(
 		"새 런 준비",
-		"세력을 고른 뒤 시작 전략을 선택하세요. 학습 모드에서는 기본 덱으로 차근차근 배웁니다.",
+		"세력을 고른 뒤 시작 전략을 선택하세요. 첫 체험에서는 세력 연계를 바로 써봅니다.",
 		Color(0.12, 0.2, 0.3, 1.0),
 		compact
 	)
@@ -56,16 +56,16 @@ func build(body: VBoxContainer) -> void:
 		learning.custom_minimum_size.y = 56
 		learning.add_theme_font_size_override("font_size", 16)
 	learning_toggle = learning
-	learning.text = "단계별로 배우기" if int(main.player_profile.get("learning_stage", 0)) == 0 else "단계별 안내 이어서 배우기"
-	if int(main.player_profile.get("learning_stage", 0)) >= 5:
-		learning.text = "기본 조작 학습 완료"
+	learning.text = "첫 전투에서 세력 연계 체험"
+	if not main.Experience.intro_available(main.player_profile):
+		learning.text = "첫 체험 완료 · 일반 전략 선택" if bool(main.player_profile.get("first_intro_completed", false)) or int(main.player_profile.get("learning_stage", 0)) >= 5 else "일반 전략으로 시작"
 		learning.disabled = true
 	learning.button_pressed = main.pending_guided_run
 	learning.toggled.connect(_set_guided_mode)
 	learning.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	modes.add_child(learning)
 	var skip: Button = main.ui.make_button("")
-	skip.text = "바로 시작 · 전략 고르기"
+	skip.text = "일반 시작 · 전략 고르기"
 	if phone:
 		skip.custom_minimum_size.y = 56
 		skip.add_theme_font_size_override("font_size", 16)
@@ -306,7 +306,7 @@ func _refresh_selection() -> void:
 			String(selected_meta.get("power_name", "필살기")),
 		]
 	if dock_title_label != null:
-		dock_title_label.text = ("학습 시작 · " if main.pending_guided_run else "전략 선택 후 시작 · ") + String(selected_meta.get("start_text", "인간으로 시작"))
+		dock_title_label.text = ("세력 연계 체험 · " if main.pending_guided_run else "전략 선택 후 시작 · ") + String(selected_meta.get("start_text", "인간으로 시작"))
 		dock_title_label.add_theme_color_override("font_color", selected_accent.lightened(0.28))
 	if fixed_footer != null:
 		var dock_style: StyleBoxFlat = main.ui.make_style_box(preload("res://src/ui/styles/ui_tokens.gd").SURFACE, selected_accent.darkened(0.12), 2, 8)

@@ -33,9 +33,11 @@ func run() -> void:
 	main._on_layout_resize_timeout()
 	await frame()
 	main.player_profile["learning_stage"] = 0
+	main.player_profile["first_run_v2_started"] = false
+	main.player_profile["first_intro_completed"] = false
 	main._start_new_run()
 	await capture("01_learning_choice")
-	main._init_run("human")
+	main._init_run("human", "", 1)
 	await capture("02_learning_map")
 	main.run_flow.prepare_battle("normal")
 	await capture("03_first_battle")

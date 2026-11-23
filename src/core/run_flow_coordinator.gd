@@ -1,6 +1,8 @@
 extends RefCounted
 class_name RunFlowCoordinator
 
+const Experience = preload("res://src/services/run_experience.gd")
+
 const EventScreenScript := preload("res://src/ui/screens/event_screen.gd")
 const MapScreenScript := preload("res://src/ui/screens/map_screen.gd")
 const RestScreenScript := preload("res://src/ui/screens/rest_screen.gd")
@@ -25,15 +27,18 @@ func _ensure_battle_screen() -> bool:
 func start_new_run() -> void:
 	main._show_race_selection()
 
-func init_run(race_id: String, strategy_id: String = "") -> void:
+func init_run(race_id: String, strategy_id: String = "", rules_version: int = 2) -> void:
 	race_id = main._normalize_race_id(race_id)
+	var use_intro: bool = main.pending_guided_run and (Experience.intro_available(main.player_profile) if rules_version >= 2 else int(main.player_profile.get("learning_stage", 0)) < 5)
+	if rules_version >= 2 and use_intro:
+		strategy_id = String(Experience.encounter(race_id).get("strategy_id", ""))
 	var strategy: Dictionary = {}
 	if not strategy_id.is_empty():
 		strategy = main.StartingStrategies.get_strategy(strategy_id)
 		if not main.StartingStrategies.is_valid(strategy, race_id, main.card_db, main.relic_service):
 			main._show_message("선택한 시작 전략을 사용할 수 없습니다. 세력과 전략을 다시 골라주세요.", "_show_race_selection")
 			return
-	if main.pending_guided_run and int(main.player_profile.get("learning_stage", 0)) < 5:
+	if rules_version < 2 and use_intro:
 		strategy = {}
 	var acts: Array[Dictionary] = main.run_generator.load_acts()
 	if acts.is_empty():
@@ -52,7 +57,7 @@ func init_run(race_id: String, strategy_id: String = "") -> void:
 		main.current_run["strategy_primary_tag"] = strategy.primary_tag
 		main.current_run["starting_deck_ids"] = deck_ids.duplicate()
 		main.current_run["starting_relic_id"] = strategy.relic_id
-	if main.pending_guided_run and int(main.player_profile.get("learning_stage", 0)) < 5:
+	if rules_version < 2 and use_intro:
 		main.current_run["guided_run"] = true
 		main.current_run["lesson_resume_stage"] = int(main.player_profile.get("learning_stage", 0))
 		main.current_run.map_nodes[0]["nodes"] = [["battle"], ["lesson_reward"], ["battle"], ["rest"], ["boss"]]
@@ -68,6 +73,13 @@ func init_run(race_id: String, strategy_id: String = "") -> void:
 		main.current_run["deck_ids"] = simple
 		main.current_run["lesson_reserve"] = reserve
 	var relic_id: String = String(strategy.relic_id) if not strategy.is_empty() else main.run_generator.get_starting_relic(race_id)
+	if rules_version >= 2:
+		Experience.configure(main.current_run, use_intro, main.enemy_service)
+		if use_intro:
+			relic_id = String(Experience.encounter(race_id).relic_id)
+			main.current_run["starting_relic_id"] = relic_id
+			main.player_profile["first_run_v2_started"] = true
+			main._save_profile()
 	if bool(main.current_run.get("guided_run", false)):
 		main.current_run["lesson_starting_relic"] = relic_id
 		relic_id = ""
@@ -233,6 +245,12 @@ func prepare_battle(tier: String) -> void:
 		main.battle_screen._prepare_battle(tier)
 
 func _record_lesson_completion() -> void:
+	if Experience.first_battle(main.current_run):
+		main.current_run["first_intro_completed"] = true
+		main.player_profile["first_intro_completed"] = true
+		main.player_profile["learning_stage"] = 5
+		main._save_profile()
+		return
 	if bool(main.current_run.get("guided_run", false)) and int(main.current_run.get("act", 1)) == 1:
 		main.player_profile["learning_stage"] = maxi(int(main.player_profile.get("learning_stage", 0)), int(main.current_run.get("current_node_index", 0)) + 1)
 		main._save_profile()

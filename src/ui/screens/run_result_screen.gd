@@ -47,13 +47,25 @@ func build(body: VBoxContainer, is_win: bool, play_audio: bool = true) -> void:
 	body.add_child(Layout.label(main, main._build_status_text(scores)))
 	body.add_child(Layout.label(main, main._active_build_text(scores), true))
 	body.add_child(Layout.label(main, "주요 카드 · %s     주요 유물 · %s" % [_run_key_card_name(primary_tag), _run_key_relic_name(primary_tag)], true))
+	if main.Experience.is_v2(main.current_run):
+		var finishers: Array = main.current_run.get("run_finishers", [])
+		body.add_child(Layout.label(main, "성공한 피니시 · " + (", ".join(finishers) if not finishers.is_empty() else "없음"), true))
+		var names: Array[String] = []
+		for id in main.current_run.get("chosen_reward_cards", []):
+			names.append(String(main.card_db.get_card(String(id)).get("name", id)))
+		body.add_child(Layout.label(main, "선택한 카드 · " + (", ".join(names) if not names.is_empty() else "없음"), true))
+		var relic_names: Array[String] = []
+		for id in main.current_run.get("relic_ids", []):
+			relic_names.append(String(main.relic_service.get_relic(String(id)).get("name", id)))
+		body.add_child(Layout.label(main, "획득 유물 · " + ", ".join(relic_names), true))
 	var dock: Dictionary = Layout.dock(main, body)
 	screen_action_dock = dock.panel
 	var menu: Button = main.ui.make_dock_action_button("메인 메뉴", "", Tokens.ACCENT_TEAL, false, 144)
 	menu.pressed.connect(Callable(main, "_return_to_main_after_run"))
 	dock.actions.add_child(menu)
-	var start: Button = main.ui.make_dock_action_button("새로운 런", "", Tokens.ACCENT_GOLD, true, 160)
-	start.pressed.connect(Callable(main, "_start_new_run"))
+	var v2: bool = main.Experience.is_v2(main.current_run)
+	var start: Button = main.ui.make_dock_action_button("같은 세력 · 다른 전략" if v2 else "새로운 런", "", Tokens.ACCENT_GOLD, true, 210 if v2 else 160)
+	start.pressed.connect(Callable(main, "_try_other_strategy" if v2 else "_start_new_run"))
 	dock.actions.add_child(start)
 
 func _mount_result_action_dock(body: VBoxContainer, is_win: bool) -> void:

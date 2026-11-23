@@ -22,6 +22,7 @@ const FLAG_DEFAULTS := {
 	"second_chance_used": false,
 	"summon_build_started": false,
 	"boss_turn_count": 0,
+	"boss_target_id": -1,
 	"race_power_used": false,
 	"breakthrough_mana_claimed": false,
 	"breakthrough_count": 0,
