@@ -468,34 +468,40 @@ func _build_phone_home() -> void:
 		art.texture = load("res://assets/backgrounds/king_commander_v1.png")
 		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		art.custom_minimum_size = Vector2(230, maxf(132, _layout_viewport_size().y - 170))
+		art.custom_minimum_size = Vector2(200, maxf(132, _layout_viewport_size().y - 211))
 		art.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(art)
+	var panel: PanelContainer = ui.make_surface_panel(UiTokens.SURFACE, UiTokens.BORDER, 1, 8, 12)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(panel)
 	var actions := VBoxContainer.new()
-	actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_theme_constant_override("separation", 10)
-	row.add_child(actions)
-	var status := _make_label(_home_status_text(), 16, UiTokens.TEXT_SECONDARY)
+	actions.add_theme_constant_override("separation", 8)
+	panel.add_child(actions)
+	var status := _make_label("새로운 원정" if current_run.is_empty() else _home_status_text(), 22, UiTokens.TEXT_PRIMARY)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	actions.add_child(status)
+	var next_action := _make_label(_main_menu_next_action_text(), 15, UiTokens.TEXT_SECONDARY)
+	next_action.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	actions.add_child(next_action)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	actions.add_child(grid)
 	for entry in [["보유 카드", "_show_collection"], ["영구 성장", "_show_meta_upgrade"], ["도감", "_show_compendium"]]:
-		grid.add_child(_make_home_action_button(entry[0], "", entry[1], UiTokens.SURFACE, false))
-	var space := Control.new()
-	space.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	actions.add_child(space)
+		var shortcut := _make_home_action_button(entry[0], "", entry[1], UiTokens.SURFACE, false)
+		shortcut.custom_minimum_size.y = UiTokens.BUTTON_HEIGHT_SM
+		grid.add_child(shortcut)
 	var primary := _make_home_action_button("이어하기" if not current_run.is_empty() else "새 런 시작", "", "_continue_run" if not current_run.is_empty() else "_start_new_run", UiTokens.ACCENT_GOLD, true)
+	primary.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if landscape:
 		var dock: Dictionary = ui.mount_screen_action_dock(self, content, "", "", UiTokens.BORDER, 64)
 		dock.title_label.hide()
 		dock.detail_label.hide()
 		dock.scroll.custom_minimum_size.y = 52
-		primary.custom_minimum_size.x = 240
+		primary.custom_minimum_size = Vector2(240, UiTokens.BUTTON_HEIGHT_MD)
 		primary.size_flags_horizontal = Control.SIZE_SHRINK_END
 		dock.actions.add_child(primary)
 	else:
@@ -519,8 +525,8 @@ func _make_home_action_button(title: String, detail: String, callback_method: St
 	button.text = title if detail.is_empty() else "%s\n%s" % [title, detail]
 	button.custom_minimum_size = Vector2(0, 78 if primary else 58)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.focus_mode = Control.FOCUS_NONE
+	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.focus_mode = Control.FOCUS_ALL
 	if primary:
 		ui.style_primary_button(button, color)
 	else:
@@ -742,7 +748,7 @@ func _run_summary_lines() -> Array[String]:
 
 func _main_menu_next_action_text() -> String:
 	if current_run.is_empty():
-		return "다음 행동: 새 런 시작"
+		return "세력과 시작 전략을 골라 원정을 시작하세요."
 	var node_index := int(current_run.get("current_node_index", 0))
 	var act_data: Dictionary = _current_act()
 	var nodes: Array = act_data.get("nodes", [])
@@ -750,8 +756,8 @@ func _main_menu_next_action_text() -> String:
 		var node_data_variant: Variant = nodes[node_index]
 		if typeof(node_data_variant) == TYPE_DICTIONARY:
 			var node_data: Dictionary = node_data_variant
-			return "다음 행동: %s 진입" % _node_type_name(String(node_data.get("type", "")))
-	return "다음 행동: 이어하기"
+			return "다음 장소: %s" % _node_type_name(String(node_data.get("type", "")))
+	return "저장한 원정을 이어갈 수 있어요."
 
 func _main_menu_recent_stats() -> Dictionary:
 	var recent: Array = _recent_runs()
