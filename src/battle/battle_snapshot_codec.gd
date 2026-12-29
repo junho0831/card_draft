@@ -27,6 +27,9 @@ const FLAG_DEFAULTS := {
 	"breakthrough_mana_claimed": false,
 	"breakthrough_count": 0,
 	"breakthrough_damage": 0,
+	"build_trigger_count": 0,
+	"relic_trigger_count": 0,
+	"summon_chain_ready": false,
 }
 
 static func side(source: Dictionary, fallback_name: String = "") -> Dictionary:

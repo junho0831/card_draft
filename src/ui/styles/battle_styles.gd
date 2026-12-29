@@ -25,7 +25,7 @@ static func make_flat_style(bg_color: Color, border_color: Color, border_width: 
 	style.bg_color = bg_color
 	style.border_color = border_color
 	style.set_border_width_all(border_width)
-	style.set_corner_radius_all(mini(radius, 8))
+	style.set_corner_radius_all(mini(radius, Tokens.RADIUS_LG))
 	style.set_content_margin_all(margin)
 	return style
 
@@ -34,18 +34,11 @@ static func apply_compact_button(button: Button, accent: Color) -> void:
 	ButtonMetrics.apply(button, String(button.get_meta("button_kind", "action")))
 
 static func make_modern_style(bg_color: Color, border_color: Color, border_width: int = 1, radius: int = 8, margin: int = 10) -> StyleBoxFlat:
-	var style := make_flat_style(bg_color, border_color, border_width, radius, margin)
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.24)
-	style.shadow_size = 4
-	style.shadow_offset = Vector2(0, 2)
-	return style
+	return make_flat_style(bg_color, border_color, border_width, radius, margin)
 
 static func make_hand_card_style(bg_color: Color, border_color: Color, border_width: int = 2) -> StyleBoxFlat:
 	var neutral_bg := Color(0.055, 0.062, 0.075, bg_color.a).lerp(bg_color, 0.22)
-	var style := make_modern_style(neutral_bg, border_color, border_width, 8, 7)
-	style.shadow_size = 5
-	style.shadow_offset = Vector2(0, 3)
-	return style
+	return make_modern_style(neutral_bg, border_color, border_width, Tokens.RADIUS_MD, 7)
 
 static func _load_texture(path: String) -> Texture2D:
 	return ResourceLoader.load(path) as Texture2D
@@ -62,23 +55,11 @@ static func make_battle_surface(bg_color: Color, accent_color: Color, border_wid
 	var neutral_bg := Color(0.025, 0.035, 0.048, bg_color.a).lerp(bg_color, 0.28)
 	var neutral_border := BATTLE_BORDER.lerp(accent_color, 0.34)
 	var style: StyleBox = _make_panel_texture_style(neutral_bg, neutral_border, margin, radius >= 10 and margin >= 8) if radius >= 8 and margin >= 6 else make_modern_style(neutral_bg, neutral_border, border_width, radius, margin)
-	if style is StyleBoxFlat:
-		var flat_style := style as StyleBoxFlat
-		flat_style.shadow_size = 3
-		flat_style.shadow_offset = Vector2(0, 1)
 	panel.add_theme_stylebox_override("panel", style)
 	return panel
 
 static func make_action_dock_style(accent_color: Color, margin: int = 8) -> StyleBox:
-	var style: StyleBox = _make_panel_texture_style(Color(0.02, 0.027, 0.038, 0.98), BATTLE_BORDER.lerp(accent_color, 0.42), margin + 2, true)
-	if style is StyleBoxFlat:
-		var flat_style := style as StyleBoxFlat
-		flat_style.border_width_top = 3
-		flat_style.border_width_bottom = 1
-		flat_style.shadow_color = Color(0.0, 0.0, 0.0, 0.58)
-		flat_style.shadow_size = 9
-		flat_style.shadow_offset = Vector2(0, 4)
-	return style
+	return _make_panel_texture_style(Color(0.02, 0.027, 0.038, 0.98), BATTLE_BORDER.lerp(accent_color, 0.42), margin + 2, true)
 
 static func _button_texture_for_role(role: String, accent_color: Color) -> Texture2D:
 	var path := BUTTON_DARK_PATH
@@ -116,10 +97,7 @@ static func apply_battle_button(button: Button, bg_color: Color, accent_color: C
 
 static func make_field_slot_style(bg_color: Color, border_color: Color, border_width: int = 2) -> StyleBoxFlat:
 	var neutral_bg := Color(0.025, 0.032, 0.044, bg_color.a).lerp(bg_color, 0.3)
-	var style := make_modern_style(neutral_bg, border_color, border_width, 8, 5)
-	style.shadow_size = 4
-	style.shadow_offset = Vector2(0, 2)
-	return style
+	return make_modern_style(neutral_bg, border_color, border_width, 8, 5)
 
 
 static func add_active_outline(frame: Control, color: Color) -> void:
@@ -144,25 +122,10 @@ static func add_active_outline(frame: Control, color: Color) -> void:
 	frame.add_child(outline)
 
 
-static func make_button_flat_style(bg_color: Color, border_color: Color, border_width: int, radius: int, margin_x: int, margin_y: int, shadow_size: int = 5) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = bg_color
-	style.border_color = border_color
-	style.border_width_left = border_width
-	style.border_width_top = border_width
-	style.border_width_right = border_width
-	style.border_width_bottom = border_width
-	style.corner_radius_top_left = radius
-	style.corner_radius_top_right = radius
-	style.corner_radius_bottom_left = radius
-	style.corner_radius_bottom_right = radius
+static func make_button_flat_style(bg_color: Color, border_color: Color, border_width: int, radius: int, margin_x: int, margin_y: int, _shadow_size: int = 5) -> StyleBoxFlat:
+	var style := make_flat_style(bg_color, border_color, mini(border_width, 1), radius, margin_y)
 	style.content_margin_left = margin_x
 	style.content_margin_right = margin_x
-	style.content_margin_top = margin_y
-	style.content_margin_bottom = margin_y
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.44)
-	style.shadow_size = shadow_size
-	style.shadow_offset = Vector2(0, maxi(1, shadow_size / 3))
 	return style
 
 
@@ -173,11 +136,9 @@ static func apply_custom_button_style(button: Button, bg_color: Color, border_co
 	hover.border_color = border_color.lightened(0.16)
 	var pressed: StyleBoxFlat = normal.duplicate()
 	pressed.bg_color = bg_color.darkened(0.1)
-	pressed.shadow_size = maxi(1, shadow_size - 3)
 	var disabled: StyleBoxFlat = normal.duplicate()
 	disabled.bg_color = Color(bg_color.r * 0.62, bg_color.g * 0.62, bg_color.b * 0.62, bg_color.a * 0.78)
 	disabled.border_color = Color(border_color.r * 0.5, border_color.g * 0.5, border_color.b * 0.5, 0.72)
-	disabled.shadow_size = 1
 	button.add_theme_stylebox_override("normal", normal)
 	button.add_theme_stylebox_override("hover", hover)
 	button.add_theme_stylebox_override("pressed", pressed)

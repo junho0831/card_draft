@@ -54,7 +54,7 @@ func _mount_shop_action_dock(body: VBoxContainer, shop_state: Dictionary) -> voi
 
 	var remove_cost := _shop_remove_cost()
 	var remove_button: Button = main.ui.make_dock_action_button("카드 제거", "골드 %d · 덱 압축" % remove_cost, Color(0.42, 0.2, 0.18, 1.0), false, 180)
-	remove_button.disabled = int(main.current_run.get("gold", 0)) < remove_cost or (main.current_run.get("deck_ids", []) as Array).is_empty()
+	remove_button.disabled = int(main.current_run.get("gold", 0)) < remove_cost or not main.run_store.can_remove_card(main.current_run)
 	remove_button.pressed.connect(Callable(self, "_begin_shop_remove"))
 	actions.add_child(remove_button)
 
@@ -116,7 +116,7 @@ func _make_shop_service_panel(shop_state: Dictionary, compact: bool) -> PanelCon
 
 	var remove_cost := _shop_remove_cost()
 	var remove_button: Button = _make_service_button("카드 제거", "골드 %d\n덱에서 카드 1장 제거" % remove_cost, Color(0.34, 0.18, 0.16, 1.0), compact)
-	remove_button.disabled = int(main.current_run.get("gold", 0)) < remove_cost or (main.current_run.get("deck_ids", []) as Array).is_empty()
+	remove_button.disabled = int(main.current_run.get("gold", 0)) < remove_cost or not main.run_store.can_remove_card(main.current_run)
 	remove_button.pressed.connect(Callable(self, "_begin_shop_remove"))
 	box.add_child(remove_button)
 
@@ -279,6 +279,8 @@ func _buy_shop_relic() -> void:
 	main._show_shop()
 
 func _begin_shop_remove() -> void:
+	if not main.run_store.can_remove_card(main.current_run):
+		return
 	if main.audio_manager != null:
 		main.audio_manager.play_sound("click")
 	var result: Dictionary = main.shop_run_service.begin_remove(main.current_run)
@@ -367,7 +369,7 @@ func _build_reference_shop(body: VBoxContainer) -> void:
 		services.custom_minimum_size.x = 156
 		services.size_flags_horizontal = Control.SIZE_FILL
 	var remove := EconomyDetail.action_button(main, "카드 제거 · %d" % _shop_remove_cost(), _begin_shop_remove)
-	remove.disabled = int(main.current_run.gold) < _shop_remove_cost() or main.current_run.deck_ids.is_empty()
+	remove.disabled = int(main.current_run.gold) < _shop_remove_cost() or not main.run_store.can_remove_card(main.current_run)
 	services.add_child(remove)
 	var heal_amount := mini(main.shop_run_service.SHOP_HEAL_AMOUNT, maxi(0, int(main.current_run.max_hp) - int(main.current_run.hp)))
 	var heal := EconomyDetail.action_button(main, "체력 +%d · %d 골드" % [heal_amount, main.shop_run_service.SHOP_HEAL_COST], _buy_shop_heal)

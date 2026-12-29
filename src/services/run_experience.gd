@@ -14,6 +14,9 @@ static func assisted(run: Dictionary) -> bool:
 static func first_battle(run: Dictionary) -> bool:
 	return assisted(run) and int(run.get("act", 1)) == 1 and int(run.get("current_node_index", 0)) == 0
 
+static func teaching_core_rules(run: Dictionary) -> bool:
+	return assisted(run) and int(run.get("enemies_defeated", 0)) < 3
+
 static func encounter(race: String) -> Dictionary:
 	if _encounters.is_empty():
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/first_encounters.json"))

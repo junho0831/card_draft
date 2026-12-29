@@ -20,6 +20,7 @@ const EnemyServiceScript := preload("res://src/services/enemy_service.gd")
 const EventRunServiceScript := preload("res://src/services/event_run_service.gd")
 const EventServiceScript := preload("res://src/services/event_service.gd")
 const ProfileStoreScript := preload("res://src/core/profile_store.gd")
+const PlayReview := preload("res://src/services/play_review.gd")
 const RelicServiceScript := preload("res://src/services/relic_service.gd")
 const ShopRunServiceScript := preload("res://src/services/shop_run_service.gd")
 const RunFlowCoordinatorScript := preload("res://src/core/run_flow_coordinator.gd")
@@ -247,16 +248,33 @@ func _build_base_ui() -> void:
 	add_child(layout_resize_timer)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST and active_screen == "battle" and battle_screen != null:
-		if is_instance_valid(battle_screen.landscape_view):
-			battle_screen.landscape_view.handle_back()
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_back_request.call_deferred()
 	if what == NOTIFICATION_RESIZED:
 		_on_window_size_changed()
+
+func _handle_back_request() -> void:
+	if active_screen == "main_menu":
+		return
+	if active_screen == "battle" and battle_screen != null:
+		battle_screen.handle_back()
+		return
+	var overlays := modal_layer.get_children()
+	overlays.reverse()
+	for overlay in overlays:
+		if overlay is Control and overlay.visible and overlay.has_method("request_close"):
+			overlay.request_close()
+			return
+	_show_main_menu()
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch and event.device != -1 and not touch_input_active:
 		touch_input_active = true
 		call_deferred("_on_window_size_changed")
+	if active_screen == "battle" and battle_screen != null and is_instance_valid(battle_screen.landscape_view):
+		if battle_screen.landscape_view.handle_hand_drag(event):
+			get_viewport().set_input_as_handled()
+			return
 	if not (touch_input_active or _layout_viewport_size().x <= 900):
 		return
 	if touch_scroll_router.handle(event, self):
@@ -1056,6 +1074,10 @@ func _complete_rest() -> void:
 	run_flow.complete_rest()
 
 func _show_remove_card_screen(reason: String, source: String = "") -> void:
+	if source == "reward" and not run_store.has_free_removal(current_run):
+		if current_run.get("pending_subscreen", {}).get("source", "") == "reward":
+			_cancel_pending_subscreen()
+		return
 	if not source.is_empty():
 		current_run["pending_subscreen"] = {
 			"type": "remove_card",
@@ -1082,7 +1104,15 @@ func _show_upgrade_card_screen(source: String = "") -> void:
 
 func _remove_card_from_run(card_id: String) -> void:
 	var pending_subscreen: Dictionary = current_run.get("pending_subscreen", {})
+	if pending_subscreen.is_empty() or not run_store.can_remove_card(current_run):
+		return
 	var source := String(pending_subscreen.get("source", ""))
+	if source == "reward" and not run_store.has_free_removal(current_run):
+		return
+	var deck_ids: Array = current_run.get("deck_ids", [])
+	var index := deck_ids.find(card_id)
+	if index < 0:
+		return
 	if source == "shop":
 		var charge_result: Dictionary = shop_run_service.confirm_remove(current_run)
 		if not bool(charge_result.get("ok", false)):
@@ -1090,16 +1120,17 @@ func _remove_card_from_run(card_id: String) -> void:
 			_save_run()
 			_show_shop()
 			return
-	var deck_ids: Array = current_run.get("deck_ids", [])
-	var index := deck_ids.find(card_id)
-	if index != -1:
-		deck_ids.remove_at(index)
-	current_run["deck_ids"] = deck_ids
-	if String(current_run.get("opening_reward_card", "")) == card_id and index != -1:
+	deck_ids.remove_at(index)
+	current_run["cards_removed"] = int(current_run.get("cards_removed", 0)) + 1
+	if String(current_run.get("opening_reward_card", "")) == card_id:
 		current_run.erase("opening_reward_card")
+	if source == "reward":
+		current_run["pending_card_reward"]["free_removal_used"] = true
 	current_run["pending_subscreen"] = {}
 	_save_run()
 	match source:
+		"reward":
+			_show_card_reward()
 		"event_complete":
 			_complete_event_and_return()
 		"event_complete_upgrade":
@@ -1140,6 +1171,8 @@ func _cancel_pending_subscreen() -> void:
 	current_run["pending_subscreen"] = {}
 	_save_run()
 	match source:
+		"reward":
+			_show_card_reward()
 		"event_complete", "event_complete_upgrade":
 			_complete_event_and_return()
 		"rest", "rest_upgrade":
@@ -1153,7 +1186,7 @@ func _show_run_result(is_win: bool, play_audio: bool = true) -> void:
 	var body: VBoxContainer = _begin_menu_screen("런 결과", false, "이번 모험이 종료되었습니다. 최종 달성 기록과 통계를 확인하세요.")
 	_retain_screen_controller(RunResultScreenScript.new(self)).build(body, is_win, play_audio)
 
-func _finish_run(is_win: bool) -> void:
+func _finish_run(is_win: bool, fresh_win: bool = false) -> void:
 	if current_run.is_empty():
 		return
 	var run_id := String(current_run.get("run_id", ""))
@@ -1187,6 +1220,26 @@ func _finish_run(is_win: bool) -> void:
 	current_run["pending_card_reward"] = {}
 	_save_run()
 	_show_run_result(is_win)
+	if is_win and fresh_win and not already_settled and not legacy_settled and OS.has_feature("android"):
+		_request_win_review()
+
+func _request_win_review() -> void:
+	var marker := GameStorage.path_for("play_review_requested")
+	if FileAccess.file_exists(marker):
+		return
+	var blocker := Control.new()
+	blocker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal_layer.add_child(blocker)
+	var run_id := String(current_run.get("run_id", ""))
+	var at_win_screen := func() -> bool:
+		return is_instance_valid(blocker) and not blocker.is_queued_for_deletion() and active_screen == "run_result" \
+			and current_run.get("result", "") == "win" and current_run.get("run_id", "") == run_id
+	await get_tree().process_frame
+	if at_win_screen.call():
+		var review := PlayReview.new()
+		await review.request_after_win(get_tree(), marker, at_win_screen)
+	if is_instance_valid(blocker):
+		blocker.queue_free()
 
 func _try_other_strategy() -> void:
 	var race := _current_race_id()
@@ -2222,8 +2275,9 @@ func _prepare_battle(tier: String) -> void:
 	run_flow.prepare_battle(tier)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if active_screen != "battle" or battle_screen == null or battle_screen.pending_action.is_empty():
-		return
-	if event.is_action_pressed("ui_cancel") or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
-		battle_screen._cancel_ally_selection()
+	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
+		_handle_back_request()
+	elif active_screen == "battle" and battle_screen != null and event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if battle_screen.dismiss_battle_overlay():
+			get_viewport().set_input_as_handled()

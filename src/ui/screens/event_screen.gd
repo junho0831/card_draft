@@ -48,6 +48,7 @@ func build(body: VBoxContainer) -> void:
 		var option: Dictionary = option_variant
 		var effect := String(option.get("effect", ""))
 		var button: Button = main.ui.make_dock_action_button(String(option.get("label", "선택")), _dock_effect_preview_for_option(option), Tokens.ACCENT_TEAL, effect != "leave", 160)
+		button.disabled = effect == "remove_card" and not main.run_store.can_remove_card(main.current_run)
 		button.pressed.connect(Callable(self, "_resolve_event_option").bind(effect))
 		dock.actions.add_child(button)
 
@@ -260,6 +261,8 @@ func _event_guidance_text() -> String:
 	return "%s %s와 맞는 보상 확인" % [String(meta.get("icon", "")), String(meta.get("name", ""))]
 
 func _resolve_event_option(effect: String) -> void:
+	if effect == "remove_card" and not main.run_store.can_remove_card(main.current_run):
+		return
 	var result: Dictionary = main.event_run_service.resolve_effect(main.current_run, effect, {
 		"roll_high_cost_cards": Callable(main, "_roll_high_cost_cards"),
 		"roll_card_choices": Callable(main, "_roll_card_choices"),

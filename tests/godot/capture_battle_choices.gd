@@ -61,21 +61,16 @@ func check_hand_bounds(battle, expected_size: Vector2, last_visible: bool = fals
 		check(is_equal_approx(bounds.size.y, Tokens.HAND_TARGETING_HEIGHT if targeting else Tokens.HAND_PEEK_HEIGHT), "mobile hand uses its intentional resting or targeting height")
 		check(battle.hand_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "folded hand does not scroll vertically")
 	for card: Control in battle.hand_box.get_children():
-		check(card.size.is_equal_approx(expected_size), "hand keeps fixed size: %s" % str(card.size))
+		check(card.size.is_equal_approx(expected_size), "hand card matches the layout size: %s" % str(card.size))
 		var card_bounds := transformed_bounds(card)
-		if mobile:
-			var visible := bounds.intersection(card_bounds)
-			if visible.size.x >= 44:
-				check(visible.size.y >= 44, "folded reachable card retains a usable touch target")
-				for node_name in (["Cost"] if targeting else ["Cost", "CardName"]):
-					var content := transformed_bounds(card.get_node(node_name))
-					check(content.position.y >= bounds.position.y - 1 and content.end.y <= bounds.end.y + 1, "folded card retains readable %s vertically" % node_name)
-		else:
-			check(card_bounds.position.y >= bounds.position.y - 1 and card_bounds.end.y <= bounds.end.y + 1, "desktop rotated hand fits vertically")
+		check(card_bounds.position.y >= bounds.position.y - 1 and card_bounds.end.y <= bounds.end.y + 1, "hand card fits vertically")
+		for node_name in ["Cost", "CardName"]:
+			var content := transformed_bounds(card.get_node(node_name))
+			check(card_bounds.grow(1).encloses(content), "card retains readable %s" % node_name)
 	var last: Control = battle.hand_box.get_child(battle.hand_box.get_child_count() - 1)
 	if last_visible:
 		var last_bounds := transformed_bounds(last)
-		check(last_bounds.position.x >= bounds.position.x - 1 and last_bounds.end.x <= bounds.end.x + 1, "last rotated card is horizontally reachable")
+		check(bounds.grow(1).encloses(last_bounds), "last card is fully reachable")
 
 func check_field_geometry(battle) -> void:
 	var bounds: Rect2 = battle.landscape_view.board_scroll.get_global_rect()
@@ -242,7 +237,9 @@ func run() -> void:
 	check(battle.selected_attacker == 0, "tap selects attacker")
 	if is_instance_valid(battle.landscape_view):
 		check_field_geometry(battle)
-		check_hand_bounds(battle, expected_hand_size, true)
+		var targeting_hand_size: Vector2 = battle.landscape_view.hand_size
+		check(not mobile or targeting_hand_size.y < expected_hand_size.y, "targeting reserves more space for the mobile battlefield")
+		check_hand_bounds(battle, targeting_hand_size, true)
 		check_external_predictions(battle, input)
 		check(battle.reference_mana_label.get_global_rect().end.x <= battle.landscape_view.get_global_rect().end.x, "mana stays inside reserved rail after selection")
 		check(battle.landscape_view.cancel_button.size.x >= (104 if mobile else 120), "selection cancel retains its touch target width")

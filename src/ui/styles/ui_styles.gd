@@ -24,18 +24,8 @@ static func make_style_box(bg_color: Color, border_color: Color, border_width: i
 	var style := StyleBoxFlat.new()
 	style.bg_color = bg_color
 	style.border_color = border_color
-	style.border_width_left = border_width
-	style.border_width_top = border_width
-	style.border_width_right = border_width
-	style.border_width_bottom = border_width
-	var corner := mini(radius, 8)
-	style.corner_radius_top_left = corner
-	style.corner_radius_top_right = corner
-	style.corner_radius_bottom_left = corner
-	style.corner_radius_bottom_right = corner
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.28)
-	style.shadow_size = 4
-	style.shadow_offset = Vector2(0, 2)
+	style.set_border_width_all(border_width)
+	style.set_corner_radius_all(mini(radius, UI_TOKENS.RADIUS_LG))
 	style.anti_aliasing = true
 	style.anti_aliasing_size = 1.0
 	style.content_margin_left = 12
@@ -47,18 +37,12 @@ static func make_style_box(bg_color: Color, border_color: Color, border_width: i
 static func make_action_button_style(bg_color: Color, accent_color: Color, active: bool = false, radius: int = 6) -> StyleBoxFlat:
 	var base := _game_button_base(bg_color)
 	var accent := _game_button_accent(accent_color)
-	var style := make_style_box(base, accent, 1, clampi(radius, 4, 6))
-	style.border_width_left = 2 if active else 1
-	style.border_width_right = 2 if active else 1
-	style.border_width_top = 1
-	style.border_width_bottom = 4 if active else 3
+	var border := accent.lightened(0.14) if active else accent
+	var style := make_style_box(base, border, 1, clampi(radius, UI_TOKENS.RADIUS_SM, UI_TOKENS.RADIUS_MD))
 	style.content_margin_left = 15 if active else 13
 	style.content_margin_top = 9
 	style.content_margin_right = 15 if active else 13
 	style.content_margin_bottom = 11
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.52)
-	style.shadow_size = 8 if active else 5
-	style.shadow_offset = Vector2(0, 3)
 	return style
 
 static func _load_texture(path: String) -> Texture2D:
@@ -159,13 +143,9 @@ static func _button_state_styles(base_color: Color, accent_color: Color, active:
 	var hover: StyleBoxFlat = normal.duplicate()
 	hover.bg_color = normal.bg_color.lightened(0.09)
 	hover.border_color = normal.border_color.lightened(0.18)
-	hover.shadow_size = normal.shadow_size + 2
 	var pressed: StyleBoxFlat = normal.duplicate()
 	pressed.bg_color = normal.bg_color.darkened(0.12)
-	pressed.border_width_top = 3
-	pressed.border_width_bottom = 1
-	pressed.shadow_size = 0
-	pressed.shadow_offset = Vector2.ZERO
+	pressed.border_color = normal.border_color.darkened(0.1)
 	var disabled: StyleBoxFlat = normal.duplicate()
 	disabled.bg_color = Color(normal.bg_color.r, normal.bg_color.g, normal.bg_color.b, 0.52)
 	disabled.border_color = Color(normal.border_color.r, normal.border_color.g, normal.border_color.b, 0.28)

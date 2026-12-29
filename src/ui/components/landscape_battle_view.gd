@@ -10,7 +10,11 @@ var session
 var card_dialog: Control
 var confirm_button: Button
 var detail_slot := -1
+var detail_target_id := -1
 var confirm_in_progress := false
+var hand_pointer := -2 # -1 is the mouse, nonnegative values are touch indices.
+var hand_press_index := -1
+var hand_press_origin := Vector2.ZERO
 var unit_width := 80.0
 var hand_size := Vector2(80, 112)
 var hand_viewport_height := Tokens.HAND_PEEK_HEIGHT
@@ -19,6 +23,7 @@ var rail_width: float = 120.0
 var compact_board: bool = true
 var field_height := 72.0
 var cancel_button: Button
+var undo_button: Button
 var hero_bars: Array[ProgressBar] = []
 var enemy_hero_hint: Label
 var phase_badge: Label
@@ -40,14 +45,11 @@ var board_scroll: ScrollContainer
 var lanes: VBoxContainer
 var focus_pending: bool:
 	get: return session.focus_pending
-var previous_back_quit := true
 
 func setup(owner_battle, old_root: Control, action_panel: Control) -> void:
 	battle = owner_battle
 	session = battle.presentation
 	session.attach(self)
-	previous_back_quit = get_tree().quit_on_go_back
-	get_tree().quit_on_go_back = false
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	var viewport: Vector2 = battle.main._layout_viewport_size()
@@ -187,7 +189,9 @@ func setup(owner_battle, old_root: Control, action_panel: Control) -> void:
 	battle.hand_scroll.reparent(board)
 	battle.hand_scroll.set_meta("cancel_tap_on_motion", true)
 	battle.hand_scroll.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	battle.hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER if compact_board else ScrollContainer.SCROLL_MODE_AUTO
+	battle.hand_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	battle.hand_scroll.clip_contents = true
+	battle.hand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	battle.hand_scroll.custom_minimum_size = Vector2(0, hand_viewport_height)
 	battle.hand_scroll.size_flags_vertical = Control.SIZE_SHRINK_END
 	var rail_panel := PanelContainer.new()
@@ -208,7 +212,7 @@ func setup(owner_battle, old_root: Control, action_panel: Control) -> void:
 	battle.reference_mana_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	rail.add_child(battle.reference_mana_label)
 	battle.recommended_action_button.reparent(header)
-	ButtonMetrics.apply(battle.recommended_action_button, "compact", 92 if compact_board else 110)
+	ButtonMetrics.apply(battle.recommended_action_button, "compact", 84 if compact_board else 100)
 	battle.recommended_action_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	for button in [battle.race_power_button]:
 		button.reparent(rail)
@@ -219,12 +223,24 @@ func setup(owner_battle, old_root: Control, action_panel: Control) -> void:
 	power_description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	power_description.add_theme_color_override("font_color", Tokens.TEXT_SECONDARY)
 	rail.add_child(power_description)
-	var sort_hand_button := action("손패 정리", Callable(battle, "_sort_hand_cards"), "compact")
+	var hand_actions := HBoxContainer.new()
+	hand_actions.add_theme_constant_override("separation", 4)
+	rail.add_child(hand_actions)
+	var sort_hand_button := action("정리", Callable(battle, "_sort_hand_cards"), "compact")
 	sort_hand_button.name = "SortHandButton"
 	sort_hand_button.tooltip_text = "같은 카드를 묶고 비용순으로 손패를 정렬합니다."
-	rail.add_child(sort_hand_button)
+	ButtonMetrics.apply(sort_hand_button, "compact", 54)
+	sort_hand_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_actions.add_child(sort_hand_button)
+	undo_button = action("되돌리기", func(): battle._undo_last_action.call_deferred(), "compact")
+	undo_button.name = "UndoBattleAction"
+	undo_button.tooltip_text = "턴마다 한 번 마지막 행동을 되돌립니다."
+	ButtonMetrics.apply(undo_button, "compact", 74)
+	undo_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hand_actions.add_child(undo_button)
 	battle.end_turn_button.reparent(rail)
 	ButtonMetrics.apply(battle.end_turn_button, "action", rail_width)
+	battle.end_turn_button.custom_minimum_size.y = Tokens.BUTTON_HEIGHT_SM + Tokens.SPACE_XS
 	cancel_button = action("선택 취소", _cancel_selection, "compact")
 	rail.add_child(cancel_button)
 	rail.move_child(cancel_button, rail.get_child_count() - 2)
@@ -237,6 +253,9 @@ func refresh_board_layout() -> void:
 	var targeting: bool = battle.selected_attacker >= 0 or not battle.pending_action.is_empty()
 	var next_hand_height: float = Tokens.HAND_TARGETING_HEIGHT if targeting else Tokens.HAND_PEEK_HEIGHT
 	if not compact_board: next_hand_height = hand_size.y + 24
+	if compact_board:
+		var scrollbar_height: float = battle.hand_scroll.get_h_scroll_bar().get_combined_minimum_size().y
+		hand_size.y = minf(Tokens.HAND_MIN_SIZE.y, next_hand_height - scrollbar_height - 2.0 * Tokens.SPACE_XS)
 	var next_height := clampf(floorf((viewport.y - next_hand_height - 92) / 2.0), 44, Tokens.PHONE_FIELD_MAX_SIZE.y) if compact_board else clampf(floorf((viewport.y - hand_size.y - 160) / 2.0), 128, 230)
 	var next_width := minf(Tokens.PHONE_FIELD_MAX_SIZE.x, floorf((viewport.x - rail_width - hero_width - 46) / 5.0)) if compact_board else minf(156, floorf((viewport.x - rail_width - 48 - hero_width - 32) / 5.0))
 	if is_equal_approx(next_hand_height, hand_viewport_height) and is_equal_approx(next_height, field_height) and is_equal_approx(next_width, unit_width): return
@@ -493,14 +512,17 @@ func tile(card: Dictionary, bottom: String, width: float, accent: Color, height:
 		var face := CardView.make_compact_offer(battle.main, card, int(width), int(height))
 		if compact_board:
 			var title: Label = face.get_node("EconomyOfferName")
-			title.autowrap_mode = TextServer.AUTOWRAP_OFF
-			title.max_lines_visible = 1
-			title.position.y = 64
-			title.size.y = maxf(28, title.get_theme_font("font").get_height(14) + 4)
+			var folded := hand_viewport_height == Tokens.HAND_TARGETING_HEIGHT
+			title.position.y = height - title.size.y - (4 if folded else 31)
 			var band: Control = face.get_node("EconomyOfferNameBand")
 			band.position.y = title.position.y
-			band.size.y = title.size.y
 			face.get_node("EconomyOfferArt").size.y = title.position.y - 6
+			face.get_node("EconomyOfferRules").hide()
+			if folded:
+				for badge_name in ["Attack", "AttackBand", "Health", "HealthBand", "RaceEmblem"]:
+					var badge := face.get_node_or_null(badge_name) as Control
+					if badge != null:
+						badge.hide()
 		face.get_node("EconomyOfferArt").name = "Illustration"
 		face.get_node("EconomyOfferName").name = "CardName"
 		face.get_node("CardPlate").name = "TypeBorder"
@@ -667,7 +689,7 @@ func _bind_hold(button: Button, inspect: Callable) -> void:
 		inspect.call()
 	)
 	button.gui_input.connect(func(event: InputEvent):
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 			if event.pressed:
 				button.set_meta("hold_consumed", false)
 				button.set_meta("hold_origin", event.position)
@@ -693,23 +715,16 @@ func render_hand() -> void:
 			edge.create_tween().tween_property(edge, "modulate:a", 1.0, Tokens.SELECTION_DURATION)
 		elif playable:
 			outline(button, Tokens.ACCENT_TEAL.lightened(0.3), 2, 2, "PlayableBorder")
-		if playable:
+		if playable and not compact_board:
 			stamp(button, "Playable", "◆", Vector2(hand_size.x - 20, 27), Vector2(16, 16), Tokens.SURFACE, 12)
 		button.set_meta("hand_slot", int(card.get("_hand_slot", i)))
 		if not playable: button.get_node("Illustration").modulate = Color(0.42, 0.42, 0.42)
 		button.pressed.connect(func():
 			if button.get_meta("hold_consumed", false): return
-			if compact_board:
-				show_card.call_deferred(i)
-				return
-			# Card use rebuilds the hand. Finish native touch release before
-			# detaching the Button that is still receiving the GUI event.
-			battle._on_hand_card_pressed.call_deferred(i)
+			show_card.call_deferred(i)
 		)
-		if battle._uses_touch_hand_selection():
-			_bind_hold(button, func(): show_card(i))
-		else:
-			button.gui_input.connect(Callable(battle, "_on_hand_card_gui_input").bind(i))
+		_bind_hold(button, func(): show_card(i))
+		if not battle._uses_touch_hand_selection():
 			button.tooltip_text = battle._compact_card_hover_text(card, cost, playable)
 			button.gui_input.connect(func(event: InputEvent):
 				if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
@@ -718,6 +733,73 @@ func render_hand() -> void:
 			)
 		battle.hand_box.add_child(button)
 	battle._layout_hand_cards()
+
+func handle_hand_drag(event: InputEvent) -> bool:
+	if event.device == -1 or battle.battle_detail_visible or is_instance_valid(card_dialog) or not is_instance_valid(battle.hand_scroll):
+		return false
+	var pointer := -1
+	var point := Vector2.ZERO
+	var pressed := false
+	var released := false
+	if event is InputEventScreenTouch:
+		pointer = event.index
+		point = event.position
+		pressed = event.pressed
+		released = not pressed
+	elif event is InputEventScreenDrag:
+		pointer = event.index
+		point = event.position
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		point = event.position
+		pressed = event.pressed
+		released = not pressed
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		point = event.position
+	else:
+		return false
+	if battle.is_dragging_hand_card and pointer != hand_pointer:
+		return true
+	if pressed:
+		if hand_press_index >= 0 or battle._is_player_input_locked() or not battle.hand_scroll.get_global_rect().has_point(point):
+			return false
+		for i in range(battle.player.hand.size() - 1, -1, -1):
+			var button: Control = battle._hand_card_control(int(battle.player.hand[i].get("_hand_slot", i)))
+			if is_instance_valid(button) and button.get_global_rect().has_point(point):
+				hand_press_index = i
+				hand_press_origin = point
+				hand_pointer = pointer
+				break
+		return false
+	if hand_press_index < 0 or pointer != hand_pointer:
+		return false
+	var router = battle.main.touch_scroll_router
+	if released:
+		var index := hand_press_index
+		hand_press_index = -1
+		if not battle.is_dragging_hand_card:
+			return false
+		router.handle(event, battle.main)
+		if event is InputEventScreenTouch and event.canceled:
+			point = Vector2(-1, -1)
+		battle._finish_hand_card_drag(point, index)
+		return true
+	if battle.is_dragging_hand_card:
+		battle._update_hand_card_drag(point, hand_press_index)
+		return true
+	var delta := point - hand_press_origin
+	if delta.length() < router.SWIPE_THRESHOLD:
+		return false
+	if delta.y >= -absf(delta.x):
+		hand_press_index = -1
+		return false
+	router.block_current_tap()
+	router.swipe_started.emit()
+	var source: Button = battle._hand_card_control(int(battle.player.hand[hand_press_index].get("_hand_slot", hand_press_index)))
+	if is_instance_valid(source):
+		source.set_meta("hold_consumed", true)
+		source.set_pressed_no_signal(false)
+	battle._start_hand_card_drag(hand_press_index, point)
+	return true
 
 func close_detail() -> void:
 	if battle != null and is_instance_valid(battle.hand_box):
@@ -732,16 +814,17 @@ func close_detail() -> void:
 	card_dialog = null
 	confirm_button = null
 	detail_slot = -1
+	detail_target_id = -1
 	if battle != null: battle.call_deferred("_check_no_actions_loss")
 
-func dialog(title: String, text: String, card: Dictionary = {}, custom_content: Control = null) -> HBoxContainer:
+func dialog(title: String, text: String, card: Dictionary = {}, custom_content: Control = null, close_label: String = "닫기") -> HBoxContainer:
 	cancel_focus()
 	close_detail()
 	var heading := label(title, 20)
 	heading.clip_text = true
 	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var shell = DetailDialog.create(battle.main.modal_layer, DetailDialog.Profile.LANDSCAPE_CARD, heading, action("닫기", Callable()), close_detail, battle.main._layout_viewport_size(), battle.main.ui)
+	var shell = DetailDialog.create(battle.main.modal_layer, DetailDialog.Profile.LANDSCAPE_CARD, heading, action(close_label, Callable()), close_detail, battle.main._layout_viewport_size(), battle.main.ui)
 	card_dialog = shell
 	if not card.is_empty():
 		var viewer := preload("res://src/ui/components/card_inspection_view.gd").new()
@@ -762,24 +845,38 @@ func dialog(title: String, text: String, card: Dictionary = {}, custom_content: 
 		shell.scroll.add_child(description)
 	return shell.actions
 
-func show_card(index: int) -> void:
+func show_card(index: int, target_id: int = -1) -> void:
 	if index < 0 or index >= battle.player.hand.size(): return
+	hand_press_index = -1
 	var card: Dictionary = battle.player.hand[index]
 	var cost: int = battle.main.relic_service.modify_card_cost(battle.main.current_run, battle.battle_state, card, "player")
 	var playable: bool = not battle._is_player_input_locked() and battle._can_play_card(battle.player, card, "player")
 	var info: String = "마나 %d/%d · 사용 %d\n\n" % [battle.player.mana, battle.player.max_mana, cost] + battle._card_result_preview(card) + "\n\n" + battle._combo_card_preview(card)
+	var rules := String(card.get("text", "")).strip_edges()
+	if not rules.is_empty() and not info.contains(rules):
+		info += "\n\n" + rules
 	if battle._requires_ally_target(card):
-		info = info.replace("앞 아군", "선택할 아군")
+		var ally_index: int = battle._ally_index_by_id(target_id)
+		if target_id >= 0:
+			playable = playable and ally_index >= 0
+		if ally_index >= 0:
+			var ally_name := String(battle.player.field[ally_index].get("name", "아군"))
+			info = "대상 · %s\n\n%s" % [ally_name, info.replace("앞 아군", ally_name)]
+		else:
+			info = info.replace("앞 아군", "선택할 아군")
 	if not playable: info += "\n" + battle._unplayable_card_hint(card, cost)
 	var display_card := card.duplicate(true)
 	display_card["cost"] = cost
-	var buttons := dialog("%s · 비용 %d" % [card.get("name", "카드"), cost], info, display_card)
+	var buttons := dialog("%s · 비용 %d" % [card.get("name", "카드"), cost], info, display_card, null, "취소")
 	var source: Control = battle._hand_card_control(int(card.get("_hand_slot", index)))
-	if is_instance_valid(source) and not source.has_node("SelectionBorder"):
-		outline(source, Color.WHITE, 4, 2, "SelectionBorder")
+	if is_instance_valid(source):
+		battle.hand_scroll.ensure_control_visible(source)
+		if not source.has_node("SelectionBorder"):
+			outline(source, Color.WHITE, 4, 2, "SelectionBorder")
 	card_dialog.modulate.a = 0.65
 	card_dialog.create_tween().tween_property(card_dialog, "modulate:a", 1.0, Tokens.SELECTION_DURATION)
 	detail_slot = int(card.get("_hand_slot", index))
+	detail_target_id = target_id
 	confirm_button = action("사용 · 마나 %d" % cost, confirm_card)
 	confirm_button.disabled = not playable
 	confirm_button.custom_minimum_size.x = 164
@@ -792,12 +889,14 @@ func confirm_card() -> void:
 	for index in range(battle.player.hand.size()):
 		var card: Dictionary = battle.player.hand[index]
 		if int(card.get("_hand_slot", index)) != detail_slot: continue
-		if battle._is_player_input_locked() or not battle._can_play_card(battle.player, card, "player"):
-			show_card(index)
+		var target_id := detail_target_id
+		if battle._is_player_input_locked() or not battle._can_play_card(battle.player, card, "player") \
+				or (target_id >= 0 and battle._ally_index_by_id(target_id) < 0):
+			show_card(index, target_id)
 			return
 		close_detail()
 		confirm_in_progress = true
-		await battle._on_hand_card_pressed(index, -1, true)
+		await battle._on_hand_card_pressed(index, target_id, true)
 		confirm_in_progress = false
 		return
 	close_detail()
@@ -814,6 +913,10 @@ func show_unit(unit: Dictionary, ally: bool) -> void:
 func handle_back() -> bool:
 	if is_instance_valid(card_dialog):
 		close_detail()
+		return true
+	if battle.is_dragging_hand_card and hand_press_index >= 0:
+		battle._finish_hand_card_drag(Vector2(-1, -1), hand_press_index)
+		hand_press_index = -1
 		return true
 	if not battle.pending_action.is_empty() or battle.selected_attacker >= 0:
 		_cancel_selection()
@@ -833,6 +936,7 @@ func _cancel_selection() -> void:
 
 func refresh_labels() -> void:
 	refresh_board_layout()
+	battle._refresh_undo_button()
 	battle.recommended_action_button.text = battle._recommended_action_text()
 	phase_badge.text = battle._battle_phase_state().badge
 	phase_badge.add_theme_color_override("font_color", Tokens.TEXT_SECONDARY if battle.current_player != "player" else Tokens.ACCENT_GOLD)
@@ -867,6 +971,10 @@ func refresh_labels() -> void:
 	center_guidance.tooltip_text = center_guidance.text
 	if compact_board and battle.main.Onboarding.first_battle(battle.main.current_run):
 		center_guidance.text = _compact_first_play_guidance()
+	var tutorial_hint := _core_tutorial_hint()
+	if not tutorial_hint.is_empty():
+		center_guidance.text = tutorial_hint
+		center_guidance.tooltip_text = tutorial_hint
 	if is_instance_valid(boss_telegraph):
 		var pattern: Dictionary = battle._next_boss_pattern()
 		boss_telegraph.text = "다음 적 턴" + " · " + String(pattern.get("text", ""))
@@ -874,8 +982,7 @@ func refresh_labels() -> void:
 			boss_telegraph.text += " · 다음 내 턴 저주 피해 %d" % battle._predicted_curse_damage(pattern)
 	intent_detail.text = battle._battle_choice_detail_text()
 	SharedStyles.apply_role_button(battle.recommended_action_button, "secondary", Tokens.BORDER, Color.TRANSPARENT, 14)
-	if compact_board:
-		ButtonMetrics.apply(battle.recommended_action_button, "compact", 92)
+	ButtonMetrics.apply(battle.recommended_action_button, "compact")
 	SharedStyles.apply_role_button(battle.race_power_button, "power", Tokens.ACCENT_TEAL, Color.TRANSPARENT, 16)
 	battle.race_power_button.text = "필살기\n%s" % ("사용 완료" if battle.battle_state.get("race_power_used", false) else battle.main._current_race_meta().get("power_name", ""))
 	power_description.text = _power_description()
@@ -887,10 +994,27 @@ func refresh_labels() -> void:
 		exhausted_edge = battle.end_turn_button.get_node("ExhaustedBorder")
 	exhausted_edge.visible = not battle.end_turn_button.disabled and bool(battle._turn_action_state().exhausted)
 
+func _core_tutorial_hint() -> String:
+	var run: Dictionary = battle.main.current_run
+	if not battle.main.Experience.teaching_core_rules(run) or battle._is_player_input_locked() \
+			or not battle.pending_action.is_empty() or battle.selected_attacker >= 0:
+		return ""
+	if battle.main.Experience.first_battle(run):
+		var actions: Dictionary = run.get("first_play_actions", {})
+		if not bool(actions.get("summoned", false)) and battle._recommended_action_state().get("kind", "") == "play_card":
+			return "전열 5칸 · 손패를 눌러 소환"
+		if battle._intro_action_state().get("kind", "") == "race_power":
+			return "필살기를 눌러 연계 · 전투당 1회"
+		return ""
+	if not bool(run.get("tutorial_power_used", false)) and battle._can_use_race_power():
+		return "필살기를 사용해 보세요 · 전투당 1회"
+	return ""
+
 func _compact_first_play_guidance() -> String:
 	if battle.main.Experience.first_battle(battle.main.current_run):
 		if not battle.pending_action.is_empty(): return "아군을 선택 · 취소 가능"
-		if battle.selected_attacker >= 0: return "강조된 적을 눌러 공격"
+		if battle.selected_attacker >= 0:
+			return "선봉을 처치하면 영웅 공격 가능" if battle._enemy_vanguard_blocks_hero() else "강조된 적을 눌러 공격"
 		if battle._is_player_input_locked(): return "상대 행동을 기다리세요"
 		if not String(battle.main.current_run.get("intro_payoff", "")).is_empty() and Time.get_ticks_msec() < battle.interaction_hint_until:
 			return {"human": "소환 연계 → 군단 강화 성공!", "elf": "드로우 연계 → 사격 강화 성공!", "undead": "희생 → 피해와 부활 성공!"}.get(battle.main._current_race_id(), "세력 연계 성공!")
@@ -928,13 +1052,12 @@ func _power_description() -> String:
 
 func _exit_tree() -> void:
 	session.dispose()
-	get_tree().quit_on_go_back = previous_back_quit
 
 func show_help() -> void:
 	if not battle._uses_tutorial_guidance():
 		battle._show_battle_choice_details()
 		return
-	dialog("전투 도움", center_guidance.tooltip_text + "\n\n" + battle._next_enemy_action_text() + "\n\n카드를 누르면 바로 사용합니다. 길게 누르면 효과와 비용을 확인합니다.\n아군을 누른 뒤 강조된 적을 누르면 공격합니다. 선봉을 처치하면 적 영웅을 공격할 수 있습니다.\n카드 숫자는 공격 / 체력입니다. 유닛을 길게 누르면 효과를 확인합니다.\n대상을 고르는 중에는 선택 취소로 돌아갈 수 있습니다.")
+	dialog("전투 도움", center_guidance.tooltip_text + "\n\n" + battle._next_enemy_action_text() + "\n\n전열마다 유닛을 최대 5기 놓을 수 있습니다. 아군을 누른 뒤 강조된 적을 누르면 공격합니다. 선봉을 처치하면 적 영웅을 공격할 수 있습니다.\n카드를 누르거나 전장으로 끌어 확인 후 사용하세요. 길게 누르면 카드를 확대합니다.\n필살기는 전투당 한 번, 되돌리기는 내 턴마다 한 번 사용할 수 있습니다.")
 
 # Camera movement is presentation only; cancelling it never cancels combat.
 func cancel_focus() -> void:

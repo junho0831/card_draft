@@ -356,8 +356,16 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 	gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	gold.tooltip_text = main._lesson_description()
 	resources.add_child(gold)
+	if main.run_store.has_free_removal(main.current_run):
+		var remove := EconomyDetail.action_button(main, "카드 제거 · 무료", Callable(main, "_show_remove_card_screen").bind("전투 보상", "reward"))
+		remove.name = "FreeRewardCardRemoval"
+		resources.add_child(remove)
 	if Experience.assisted(main.current_run):
-		var benefit := EconomyDetail.comparison_label(main, "첫 런 · 고른 카드는 다음 전투 첫 손패에 나옵니다", EconomyDetail.MUTED, 12)
+		var instruction := "첫 런 · 고른 카드는 다음 전투 첫 손패에 나옵니다"
+		if Experience.first_battle(main.current_run):
+			instruction = "드래프트 · 3장 중 1장을 덱에 넣거나 건너뛰세요"
+		var benefit := EconomyDetail.comparison_label(main, instruction, EconomyDetail.MUTED, 12)
+		benefit.tooltip_text = "고른 카드는 다음 전투 첫 손패에 나옵니다."
 		benefit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		resources.add_child(benefit)
 		resources.move_child(benefit, 0)
@@ -419,6 +427,7 @@ func _build_reference_reward(body: VBoxContainer) -> void:
 	body.add_child(footer)
 	footer.add_child(EconomyDetail.action_button(main, "덱 보기", Callable(main, "_show_collection")))
 	var skip := EconomyDetail.action_button(main, "추천 장비 받기" if bool(reward.get("lesson_equipment", false)) else "건너뛰기", _skip_card_reward)
+	skip.name = "SkipDraft"
 	skip.disabled = not _relic_choice_ready(reward)
 	footer.add_child(skip)
 	var spacer := Control.new()

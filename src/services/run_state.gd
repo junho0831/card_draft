@@ -2,6 +2,16 @@ extends RefCounted
 class_name RunState
 
 const RewardEconomy = preload("res://src/services/reward_economy.gd")
+const MAX_CARD_REMOVALS := 2
+
+func can_remove_card(run_data: Dictionary) -> bool:
+	return int(run_data.get("cards_removed", 0)) < MAX_CARD_REMOVALS and (run_data.get("deck_ids", []) as Array).size() > 1
+
+func has_free_removal(run_data: Dictionary) -> bool:
+	var reward: Dictionary = run_data.get("pending_card_reward", {})
+	return can_remove_card(run_data) and int(run_data.get("current_node_index", -1)) == 2 \
+		and String(reward.get("battle_tier", "")) in ["normal", "elite"] \
+		and not bool(reward.get("free_removal_used", false))
 
 func load_or_empty(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):

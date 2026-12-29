@@ -192,7 +192,7 @@ func advance_from_current_node(pending_keys: Array[String] = []) -> void:
 	main.run_store.advance_after_node(main.current_run)
 	main._save_run()
 	if String(main.current_run.get("result", "")) == "win":
-		main._finish_run(true)
+		main._finish_run(true, true)
 		return
 	show_map()
 

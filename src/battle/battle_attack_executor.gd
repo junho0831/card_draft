@@ -35,6 +35,8 @@ func execute(side_key: String, attacker_id: int, target: Dictionary) -> bool:
 		if side_key == "opponent" and not defender_side.field.is_empty(): return false
 	else:
 		return false
+	if side_key == "player":
+		battle._capture_undo_position()
 	busy = true
 	active_presentation = battle.presentation
 	battle.input_locked = true
@@ -51,4 +53,5 @@ func execute(side_key: String, attacker_id: int, target: Dictionary) -> bool:
 	battle._store_battle_snapshot()
 	busy = false
 	active_presentation = null
+	battle._refresh_undo_button()
 	return true

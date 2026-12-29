@@ -14,7 +14,11 @@ const LayoutPolicy = preload("res://src/ui/layout_policy.gd")
 const UiTokens = preload("res://src/ui/styles/ui_tokens.gd")
 const EnemyPolicy = preload("res://src/battle/battle_enemy_policy.gd")
 const LANDSCAPE_VIEW = preload("res://src/ui/components/landscape_battle_view.gd")
+const UNDO_RUN_KEYS := ["first_play_actions", "lesson_actions", "intro_cards_played",
+	"intro_gale_success", "intro_payoff", "run_finishers", "tutorial_power_used"]
 var hero_impact_expected_hp := {}
+var undo_position: Dictionary = {}
+var undo_used := false
 
 var landscape_view: Control
 var presentation
@@ -225,7 +229,14 @@ func _store_battle_snapshot() -> void:
 	_ensure_battle_unit_ids()
 	if main.active_screen != "battle" or battle_finished or main.current_run.is_empty():
 		return
-	main.current_run["battle_snapshot"] = {
+	var snapshot := _battle_position()
+	snapshot["undo_position"] = undo_position
+	snapshot["undo_used"] = undo_used
+	main.current_run["battle_snapshot"] = snapshot
+	_save_run()
+
+func _battle_position() -> Dictionary:
+	return {
 		"battle_tier": battle_tier,
 		"current_player": current_player,
 		"selected_attacker": selected_attacker,
@@ -238,7 +249,44 @@ func _store_battle_snapshot() -> void:
 		"battle_objective": Dictionary(battle_state.get("battle_objective", {})).duplicate(true),
 		"battle_state_flags": SnapshotCodec.flags(battle_state),
 	}
-	_save_run()
+
+func _capture_undo_position() -> void:
+	if undo_used or current_player != "player":
+		return
+	_ensure_battle_unit_ids()
+	undo_position = _battle_position()
+	var run_progress := {}
+	for key in UNDO_RUN_KEYS:
+		if main.current_run.has(key):
+			run_progress[key] = main.current_run[key]
+	undo_position["run_progress"] = run_progress.duplicate(true)
+
+func _can_undo() -> bool:
+	return not undo_used and not undo_position.is_empty() and not leaving_battle \
+		and not _is_player_input_locked() and main.active_screen == "battle" \
+		and pending_action.is_empty() and inflight_actions == 0 and not attack_executor.busy
+
+func _undo_last_action() -> void:
+	if not _can_undo():
+		return
+	var position := undo_position
+	var run_progress: Dictionary = position.get("run_progress", {})
+	for key in UNDO_RUN_KEYS:
+		if run_progress.has(key):
+			main.current_run[key] = run_progress[key]
+		else:
+			main.current_run.erase(key)
+	position["undo_used"] = true
+	position["selected_attacker"] = -1
+	hero_impact_expected_hp.clear()
+	main._clear_screen()
+	_restore_battle_snapshot(position)
+	_add_log("마지막 행동을 되돌렸습니다.")
+	_store_battle_snapshot()
+
+func _refresh_undo_button() -> void:
+	if is_instance_valid(landscape_view) and landscape_view is LANDSCAPE_VIEW and is_instance_valid(landscape_view.undo_button):
+		landscape_view.undo_button.disabled = not _can_undo()
 
 func _restore_battle_snapshot(snapshot: Dictionary) -> void:
 	leaving_battle = false
@@ -246,6 +294,8 @@ func _restore_battle_snapshot(snapshot: Dictionary) -> void:
 	player = _restore_side(Dictionary(snapshot.get("player", {})), "플레이어")
 	opponent = _restore_side(Dictionary(snapshot.get("opponent", {})), "적")
 	_reset_battle_state()
+	undo_position = Dictionary(snapshot.get("undo_position", {})).duplicate(true)
+	undo_used = bool(snapshot.get("undo_used", false))
 	current_player = String(snapshot.get("current_player", "player"))
 	selected_attacker = int(snapshot.get("selected_attacker", -1))
 	var flags: Dictionary = snapshot.get("battle_state_flags", {})
@@ -1108,6 +1158,8 @@ func _finish_player_victory(victory_type: String) -> void:
 	main.current_run["battle_victory_type"] = victory_type
 
 func _reset_battle_state() -> void:
+	undo_position = {}
+	undo_used = false
 	pending_action.clear()
 	current_player = "player"
 	selected_attacker = -1
@@ -1355,6 +1407,7 @@ func _work_on_race_power_pressed(target_unit_id: int = -1) -> void:
 			return
 		if _ally_index_by_id(target_unit_id) < 0:
 			return
+	_capture_undo_position()
 	pending_action.clear()
 	input_locked = true
 	selected_attacker = -1
@@ -1366,6 +1419,8 @@ func _work_on_race_power_pressed(target_unit_id: int = -1) -> void:
 		# The chosen sacrifice is already visible; reveal the impact before damage.
 		await _focus_battle_targets([{"player": false, "hero": true}])
 	battle_state["race_power_used"] = true
+	if Experience.teaching_core_rules(main.current_run):
+		main.current_run["tutorial_power_used"] = true
 	var old_player_hp := int(player.get("health", 0))
 	var old_opponent_hp := int(opponent.get("health", 0))
 	match main._current_race_id():
@@ -2166,6 +2221,25 @@ func _make_battle_detail_panel(compact: bool) -> PanelContainer:
 	bottom_row.add_child(log_panel["panel"])
 	return panel
 
+func handle_back() -> void:
+	if not leaving_battle and not dismiss_battle_overlay():
+		_show_battle_choice_details()
+
+func dismiss_battle_overlay() -> bool:
+	if is_instance_valid(landscape_view):
+		return landscape_view.handle_back()
+	var choice_dialog: Control = main.modal_layer.get_node_or_null("BattleChoiceDialog")
+	if is_instance_valid(choice_dialog) and choice_dialog.visible:
+		choice_dialog.request_close()
+		return true
+	if battle_detail_visible:
+		_toggle_battle_details()
+		return true
+	if not pending_action.is_empty():
+		_cancel_ally_selection()
+		return true
+	return false
+
 func _toggle_battle_details() -> void:
 	if presentation != null: presentation.cancel_focus()
 	battle_detail_visible = not battle_detail_visible
@@ -2635,6 +2709,9 @@ func _player_has_available_action() -> bool:
 
 func _build_battle_ui() -> void:
 	if presentation != null: presentation.dispose()
+	is_dragging_hand_card = false
+	drag_candidate_index = -1
+	drag_preview_card = null
 	presentation = preload("res://src/ui/components/battle_presentation_session.gd").new(self)
 	landscape_view = null
 	reference_health_bars.clear()
@@ -2900,6 +2977,8 @@ func _start_turn(side: Dictionary, is_player_turn: bool) -> void:
 		unit.erase("attack_wait_reason")
 	_draw_cards(side, max(0, START_HAND - (side.get("hand", []) as Array).size()))
 	if is_player_turn:
+		undo_position = {}
+		undo_used = false
 		battle_momentum.reset_player_turn(battle_state)
 		battle_state["draw_combo_mana_claimed"] = false
 		battle_state["player_turn_count"] = int(battle_state.get("player_turn_count", 0)) + 1
@@ -3148,7 +3227,6 @@ func _start_hand_card_drag(card_index: int, current_pos: Vector2) -> void:
 	drag_preview_card.z_index = 300
 	if battle_fx_layer != null and is_instance_valid(battle_fx_layer):
 		battle_fx_layer.add_child(drag_preview_card)
-		drag_preview_card.position = current_pos - visual_size * 0.5
 	
 	_play_sfx("hover")
 	_update_hand_card_drag(current_pos, card_index)
@@ -3165,9 +3243,8 @@ func _update_hand_card_drag(current_pos: Vector2, card_index: int) -> void:
 	
 	var visual_size := _battle_hand_card_size() * 0.85
 	if drag_preview_card != null and is_instance_valid(drag_preview_card):
-		drag_preview_card.position = current_pos - visual_size * 0.5
+		drag_preview_card.position = battle_fx_layer.get_global_transform_with_canvas().affine_inverse() * current_pos - visual_size * 0.5
 	
-	var playable := not _is_player_input_locked() and _can_play_card(player, card, "player")
 	var target_node := _card_action_target(card, true)
 	var target_pos := current_pos
 	if target_node != null and is_instance_valid(target_node):
@@ -3181,12 +3258,13 @@ func _update_hand_card_drag(current_pos: Vector2, card_index: int) -> void:
 			if ally_slot != null and ally_slot.get_global_rect().has_point(current_pos):
 				target_pos = ally_slot.get_global_rect().get_center()
 				break
-	var is_valid_drop := playable and (current_pos.y < (start_pos.y - 50.0) or current_pos.distance_to(target_pos) < 120.0)
+	var is_valid_drop := _can_drop_hand_card(current_pos, card)
 	var accent := _card_accent_color(card)
 	
 	if battle_fx_layer != null and is_instance_valid(battle_fx_layer):
 		if battle_fx_layer.has_method("show_drag_target_line"):
-			battle_fx_layer.show_drag_target_line(start_pos, target_pos if is_valid_drop else current_pos, accent, is_valid_drop)
+			var to_layer := battle_fx_layer.get_global_transform_with_canvas().affine_inverse()
+			battle_fx_layer.show_drag_target_line(to_layer * start_pos, to_layer * (target_pos if is_valid_drop else current_pos), accent, is_valid_drop)
 
 func _finish_hand_card_drag(release_pos: Vector2, card_index: int) -> void:
 	if not is_dragging_hand_card or card_index < 0 or card_index >= player.hand.size():
@@ -3197,10 +3275,8 @@ func _finish_hand_card_drag(release_pos: Vector2, card_index: int) -> void:
 	var card: Dictionary = player.hand[card_index]
 	var hand_slot := int(card.get("_hand_slot", card_index))
 	var source_control := _hand_card_control(hand_slot)
-	var start_pos := release_pos
 	if source_control != null and is_instance_valid(source_control):
 		source_control.modulate.a = 1.0
-		start_pos = source_control.get_global_transform_with_canvas() * (source_control.size * 0.5)
 		
 	if drag_preview_card != null and is_instance_valid(drag_preview_card):
 		drag_preview_card.queue_free()
@@ -3210,25 +3286,22 @@ func _finish_hand_card_drag(release_pos: Vector2, card_index: int) -> void:
 		if battle_fx_layer.has_method("clear_drag_target_line"):
 			battle_fx_layer.clear_drag_target_line()
 			
-	var playable := not _is_player_input_locked() and _can_play_card(player, card, "player")
-	var target_node := _card_action_target(card, true)
-	var target_pos := release_pos
-	if target_node != null and is_instance_valid(target_node):
-		target_pos = target_node.get_global_transform_with_canvas() * (target_node.size * 0.5)
-		
-	var is_valid_drop := playable and (release_pos.y < (start_pos.y - 50.0) or release_pos.distance_to(target_pos) < 120.0)
-	
-	if is_valid_drop:
-		if _requires_ally_target(card):
-			_ensure_battle_unit_ids()
-			for i in range(player.field.size()):
-				var slot := _field_slot_for(player, i)
-				if slot != null and slot.get_global_rect().has_point(release_pos):
-					_on_hand_card_pressed(card_index, int(player.field[i].battle_unit_id))
-					return
-		_on_hand_card_pressed(card_index)
-	else:
-		_render_hand()
+	if not _can_drop_hand_card(release_pos, card):
+		return
+	var target_id := -1
+	if _requires_ally_target(card):
+		_ensure_battle_unit_ids()
+		for i in range(player.field.size()):
+			var slot := _field_slot_for(player, i)
+			if is_instance_valid(slot) and slot.get_global_rect().has_point(release_pos):
+				target_id = int(player.field[i].battle_unit_id)
+				break
+	landscape_view.show_card(card_index, target_id)
+
+func _can_drop_hand_card(point: Vector2, card: Dictionary) -> bool:
+	return is_instance_valid(landscape_view) and is_instance_valid(landscape_view.board_scroll) \
+		and landscape_view.board_scroll.get_global_rect().has_point(point) \
+		and not _is_player_input_locked() and _can_play_card(player, card, "player")
 
 func _work_on_hand_card_pressed(index: int, target_unit_id: int = -1, confirmed: bool = false) -> void:
 	is_dragging_hand_card = false
@@ -3266,6 +3339,7 @@ func _work_on_hand_card_pressed(index: int, target_unit_id: int = -1, confirmed:
 			return
 		if _ally_index_by_id(target_unit_id) < 0:
 			return
+	_capture_undo_position()
 	pending_action.clear()
 	player_field_signature = ""
 	selected_hand_slot = -1
@@ -3993,7 +4067,10 @@ func _can_auto_end_turn() -> bool:
 	if not is_instance_valid(main) or not main.is_inside_tree() or main.is_queued_for_deletion(): return false
 	if leaving_battle or main.Onboarding.first_battle(main.current_run): return false
 	if current_player != "player" or input_locked or game_over or main.active_screen != "battle": return false
+	if is_dragging_hand_card: return false
 	if not pending_action.is_empty() or selected_attacker >= 0 or battle_detail_visible: return false
+	# The player needs time to undo the action that exhausted the turn.
+	if not undo_position.is_empty() and not undo_used: return false
 	if is_instance_valid(landscape_view) and is_instance_valid(landscape_view.card_dialog): return false
 	if main.modal_layer.has_node("BattleChoiceDialog"): return false
 	return bool(_turn_action_state().exhausted)
@@ -4365,6 +4442,7 @@ func _work_on_end_turn_pressed() -> void:
 		_store_battle_snapshot()
 		return
 	_play_sfx("click")
+	undo_position = {}
 	input_locked = true
 	selected_hand_slot = -1
 	_clear_card_board_preview()
@@ -5169,40 +5247,30 @@ func _layout_hand_cards() -> void:
 		return
 	var count := hand_box.get_child_count()
 	var card_size: Vector2 = hand_box.get_child(0).custom_minimum_size
-	var available: float = minf(hand_scroll.size.x if is_instance_valid(hand_scroll) else hand_box.size.x, main._layout_viewport_size().x - 52.0)
 	var board_layout: bool = is_instance_valid(landscape_view)
-	var gap := 8.0 if board_layout else 10.0
-	var fan_step := maxf(44.0, card_size.x * UiTokens.HAND_FAN_STEP)
-	# 회전한 카드의 모서리도 스크롤 영역 안에 들어오도록 여백을 포함한다.
-	var fan_padding := ceilf(card_size.y * sin(deg_to_rad(UiTokens.HAND_FAN_ANGLE))) + 10.0
-	var track_width := (card_size.x + fan_step * (count - 1) + fan_padding * 2.0) if board_layout else (float(count) * (card_size.x + gap) + gap)
-	var start_x := maxf(0.0 if board_layout else 10.0, (available - track_width) * 0.5)
+	var available := hand_scroll.size.x if is_instance_valid(hand_scroll) else hand_box.size.x
+	if not board_layout:
+		available = minf(available, main._layout_viewport_size().x - 52.0)
+	var gap := float(UiTokens.SPACE_SM) if board_layout else 10.0
+	var cards_width := count * card_size.x + (count - 1) * gap
+	var track_width := cards_width + gap * 2.0
+	var start_x := maxf(gap, (available - cards_width) * 0.5)
 	for i in range(count):
 		var card: Control = hand_box.get_child(i)
 		var selected := _uses_touch_hand_selection() and int(card.get_meta("hand_slot", -1)) == selected_hand_slot
-		var position: Vector2
-		var rotation := 0.0
-		var z_order := i
-		if board_layout:
-			var fan_ratio := (float(i) / float(count - 1) - 0.5) * 2.0 if count > 1 else 0.0
-			position = Vector2(start_x + fan_padding + i * fan_step, 10.0 + absf(fan_ratio) * 4.0 - (UiTokens.HAND_SELECTED_LIFT if selected else 0.0))
-			rotation = fan_ratio * UiTokens.HAND_FAN_ANGLE
-			z_order = 100 + int((1.0 - absf(fan_ratio)) * 50.0) + i
-			card.pivot_offset = Vector2(card_size.x * 0.5, card_size.y)
-		else:
-			position = Vector2(start_x + i * (card_size.x + gap), 4.0 if selected else 10.0)
+		var position := Vector2(start_x + i * (card_size.x + gap), 4.0 if board_layout or selected else 10.0)
 		card.position = position
 		if board_layout:
 			card.size = card_size
-		card.rotation_degrees = rotation
+		card.rotation_degrees = 0.0
 		card.scale = Vector2.ONE
-		card.z_index = z_order
+		card.z_index = i
 		card.set_meta("base_position", position)
-		card.set_meta("base_rotation", rotation)
+		card.set_meta("base_rotation", 0.0)
 		card.set_meta("base_scale", Vector2.ONE)
-		card.set_meta("base_z_index", z_order)
-	hand_box.custom_minimum_size = Vector2(track_width, landscape_view.hand_viewport_height if board_layout else card_size.y + 24.0)
-	last_hand_layout_width = hand_box.custom_minimum_size.x
+		card.set_meta("base_z_index", i)
+	hand_box.custom_minimum_size = Vector2(track_width, card_size.y + (2.0 * UiTokens.SPACE_XS if board_layout else 24.0))
+	last_hand_layout_width = maxf(track_width, available) if board_layout else track_width
 	if board_layout and selected_hand_slot >= 0:
 		var selected_card := _hand_card_control(selected_hand_slot)
 		if is_instance_valid(selected_card): hand_scroll.call_deferred("ensure_control_visible", selected_card)
@@ -6065,12 +6133,14 @@ func _on_hand_card_pressed(index: int, target_unit_id: int = -1, confirmed: bool
 	inflight_actions += 1
 	await _work_on_hand_card_pressed(index, target_unit_id, confirmed)
 	inflight_actions -= 1
+	_refresh_undo_button()
 
 func _on_race_power_pressed(target_unit_id: int = -1) -> void:
 	if leaving_battle: return
 	inflight_actions += 1
 	await _work_on_race_power_pressed(target_unit_id)
 	inflight_actions -= 1
+	_refresh_undo_button()
 
 func _on_end_turn_pressed() -> void:
 	if leaving_battle: return

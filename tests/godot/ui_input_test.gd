@@ -18,6 +18,7 @@ func run() -> Dictionary:
 	main.set_meta("disable_timed_battle_fx", true)
 	main.set_meta("layout_viewport_override", Vector2i(1280, 720))
 	tree.root.add_child(main)
+	check(not tree.quit_on_go_back, "Android Back cannot auto-quit the scene tree")
 	main.player_profile["learning_stage"] = 0
 	await tree.process_frame
 	await tree.process_frame
@@ -77,7 +78,19 @@ func run() -> Dictionary:
 		battle.selected_attacker = 0
 		battle._refresh_ui()
 		check(not exhausted_border.visible and battle.end_turn_button.disabled, "target selection hides end-turn highlight and prevents accidental turn end")
-		battle.selected_attacker = -1
+		main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		await tree.process_frame
+		check(battle.selected_attacker == -1 and not is_instance_valid(battle.landscape_view.card_dialog), "Android Back cancels a battle target before opening info")
+		var combat_before: String = JSON.stringify([battle.player, battle.opponent, battle.battle_state, main.current_run])
+		main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		await tree.process_frame
+		check(main.active_screen == "battle" and is_instance_valid(battle.landscape_view.card_dialog), "Android Back opens existing battle information")
+		var cancel := InputEventAction.new()
+		cancel.action = "ui_cancel"
+		cancel.pressed = true
+		tree.root.push_input(cancel, true)
+		await tree.process_frame
+		check(not is_instance_valid(battle.landscape_view.card_dialog) and JSON.stringify([battle.player, battle.opponent, battle.battle_state, main.current_run]) == combat_before, "Cancel dismisses battle info without altering the run")
 	for viewport in [Vector2i(1280, 720), Vector2i(844, 390)]:
 		for race in ["human", "elf", "undead"]:
 			tree.root.size = viewport
@@ -96,6 +109,12 @@ func run() -> Dictionary:
 			await tree.process_frame
 			await tree.process_frame
 			await tree.create_timer(0.35).timeout
+			if race == "human":
+				var help_rect: Rect2 = battle.recommended_action_button.get_global_rect()
+				var turn_rect: Rect2 = battle.end_turn_button.get_global_rect()
+				var hand_rect: Rect2 = battle.hand_scroll.get_global_rect()
+				check(help_rect.size.y >= 44.0 and help_rect.size.y < turn_rect.size.y and turn_rect.size.y <= 52.0, "help and end turn use compact touch targets at %s" % viewport)
+				check(not help_rect.intersects(hand_rect) and not turn_rect.intersects(hand_rect), "help and end-turn hit areas stay outside the hand at %s" % viewport)
 			var unchanged: String = JSON.stringify([battle.player, battle.opponent, battle.selected_attacker])
 			await click(battle.recommended_action_button, tree)
 			check(JSON.stringify([battle.player, battle.opponent, battle.selected_attacker]) == unchanged, "help input preserves combat %s %s" % [race, viewport])
@@ -118,10 +137,9 @@ func run() -> Dictionary:
 			var before_use: String = JSON.stringify([battle.player, battle.opponent, battle.selected_attacker])
 			await click(battle._hand_card_control(slot), tree)
 			if is_instance_valid(battle.landscape_view):
-				if battle.landscape_view.compact_board:
-					check(is_instance_valid(battle.landscape_view.card_dialog), "mobile tap unfolds the card for inspection")
-					check(JSON.stringify([battle.player, battle.opponent, battle.selected_attacker]) == before_use, "unfolding the card never uses it")
-					await click(battle.landscape_view.confirm_button, tree)
+				check(is_instance_valid(battle.landscape_view.card_dialog), "tap unfolds the card for inspection")
+				check(JSON.stringify([battle.player, battle.opponent, battle.selected_attacker]) == before_use, "unfolding the card never uses it")
+				await click(battle.landscape_view.confirm_button, tree)
 				check(not is_instance_valid(battle.landscape_view.card_dialog), "confirmed card use returns to the battlefield")
 			check(not battle.player.field.is_empty(), "manual card input summons %s %s" % [race, viewport])
 			if battle.player.field.is_empty():
@@ -173,17 +191,57 @@ func run() -> Dictionary:
 				await tree.process_frame
 				var equipment_slot: int = battle.player.hand[0].get("_hand_slot", 0)
 				await click(battle._hand_card_control(equipment_slot), tree)
-				if is_instance_valid(battle.landscape_view) and battle.landscape_view.compact_board:
+				if is_instance_valid(battle.landscape_view):
 					check(battle.pending_action.is_empty() and battle.player.mana == 10, "equipment inspection waits for confirmation")
 					await click(battle.landscape_view.confirm_button, tree)
 				check(not battle.pending_action.is_empty(), "equipment input opens target selection %s" % viewport)
 				await click(battle.landscape_view.cancel_button if is_instance_valid(battle.landscape_view) else battle.end_turn_button, tree)
 				check(battle.pending_action.is_empty() and battle.player.mana == 10 and battle.player.hand.size() == 1, "cancel input preserves equipment and mana %s" % viewport)
+		await verify_hand_edges(battle, tree)
+	await main._show_main_menu()
+	var saved_run: Dictionary = main.current_run.duplicate(true)
+	main._show_settings()
+	main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	await tree.process_frame
+	check(main.active_screen == "main_menu" and main.current_run == saved_run, "Android Back returns from settings with the run intact")
+	main.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	await tree.process_frame
+	check(main.active_screen == "main_menu" and main.current_run == saved_run, "Android Back at the main menu preserves the saved run")
 	main._clear_screen()
 	main.queue_free()
 	await tree.process_frame
 	tree.root.size = original_size
 	return {"count": count, "failures": failures}
+
+func verify_hand_edges(battle, tree) -> void:
+	battle.player.hand = []
+	for i in range(10):
+		battle.player.hand.append(battle.main.card_db.get_card("knight_spearman"))
+	battle._refresh_ui()
+	await tree.process_frame
+	await tree.process_frame
+	var scroll: ScrollContainer = battle.hand_scroll
+	var track: Control = battle.hand_box
+	var bar := scroll.get_h_scroll_bar()
+	check(bar.visible and bar.max_value > bar.page, "an overflowing battle hand shows a horizontal scrollbar")
+	scroll.scroll_horizontal = 0
+	await tree.process_frame
+	var first: Control = track.get_child(0)
+	var next: Control = track.get_child(1)
+	check(scroll.get_global_rect().encloses(first.get_global_rect()) and first.get_global_rect().end.x < next.global_position.x, "first hand card fits with a gap to the next card")
+	scroll.scroll_horizontal = int(bar.max_value)
+	await tree.process_frame
+	var last: Control = track.get_child(track.get_child_count() - 1)
+	var name_label: Label = last.get_node("CardName")
+	check(scroll.get_global_rect().encloses(last.get_global_rect()) and last.get_global_rect().encloses(name_label.get_global_rect()), "last hand card and its title fit at the far scroll edge")
+	await click(last, tree)
+	var detail: Control = battle.landscape_view.card_dialog
+	check(is_instance_valid(detail), "the last hand card opens its detail through input")
+	if is_instance_valid(detail):
+		var description: Label = detail.scroll.get_child(0)
+		var rules := String(battle.player.hand.back().get("text", ""))
+		check(not rules.is_empty() and description.text.contains(rules) and not detail.scroll.get_global_rect().intersects(detail.actions.get_global_rect()), "selected card rules are complete in a scroll area above the actions")
+		battle.landscape_view.close_detail()
 
 func verify_help_reveals_target(battle, main, tree, ally: bool, hero: bool = false) -> void:
 	var view = battle.landscape_view
